@@ -65,15 +65,21 @@ class TokenService:
         *,
         raw_token: str,
     ) -> Token:
-        selector, validator = self.token_codec.split(raw_token)
+        extra = {"selector": raw_token.split(".", 1)[0]}
 
-        extra = {"selector": selector}
-
-        token = await self.token_repository.get_by_selector(selector=selector)
+        token, validator_ok = await self.token_codec.resolve(
+            raw_token=raw_token,
+            fetch_by_selector=self.token_repository.get_by_selector,
+            get_hash_from_record=lambda t: t.validator_hash,
+        )
 
         if not token:
             self.logger.warning("Token not found", **extra)
             raise TokenNotFound()
+
+        if not validator_ok:
+            self.logger.warning("Token validation missmatch", **extra)
+            raise TokenValidatorMismatch()
 
         if token.revoked:
             self.logger.warning("Token revoked", **extra)
@@ -82,10 +88,6 @@ class TokenService:
         if token.expires_at < utcnow():
             self.logger.warning("Token expired", **extra, expires_at=token.expires_at)
             raise TokenExpired()
-
-        if not self.token_codec.verify_validator(validator, token.validator_hash):
-            self.logger.warning("Token validation missmatch", **extra)
-            raise TokenValidatorMismatch()
 
         logger.info("Token resolved successfully", **extra)
 

@@ -85,8 +85,12 @@ async def test_resolve_refresh_token_and_verify_expired(token_service: TokenServ
     token_repository.insert.return_value = True
     raw_token = await token_service.issue_refresh_token(user_id=user_id)
 
+    _, validator = token_service.token_codec.split(raw_token)
+    validator_hash = token_service.token_codec.hash_validator(validator)
+
     token = Token(
         expires_at=datetime.now(UTC) - token_service.refresh_token_ttl,
+        validator_hash=validator_hash,
     )
     token_repository.get_by_selector.return_value = token
     with pytest.raises(TokenExpired):

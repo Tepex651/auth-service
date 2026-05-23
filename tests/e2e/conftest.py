@@ -6,10 +6,10 @@ import pytest
 from httpx import AsyncClient
 
 
-TEST_ADMIN_USERNAME = "admin"
-TEST_ADMIN_PASSWORD = "password"
-TEST_USER_USERNAME = "user"
-TEST_USER_PASSWORD = "password"
+TEST_ADMIN_USERNAME = os.getenv("BOOTSTRAP_ADMIN_USERNAME", "admin")
+TEST_ADMIN_PASSWORD = os.getenv("BOOTSTRAP_ADMIN_PASSWORD", "password")
+TEST_USER_USERNAME = os.getenv("BOOTSTRAP_USER_USERNAME", "user")
+TEST_USER_PASSWORD = os.getenv("BOOTSTRAP_USER_PASSWORD", "password")
 base_url = os.getenv("BASE_URL", "http://localhost:8000")
 base_mail_url = os.getenv("BASE_MAIL_URL", "http://localhost:8025")
 

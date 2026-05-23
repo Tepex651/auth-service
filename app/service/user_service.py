@@ -34,10 +34,17 @@ class UserService:
         self.logger = structlog.get_logger(__name__)
 
     async def authenticate(self, username: str, password: SecretStr) -> User:
-        if not (user := await self.user_repository.get_by_username(username=username)):
+        user = await self.user_repository.get_by_username(username=username)
+
+        if user:
+            hash_to_verify: str = user.hashed_password
+        else:
+            hash_to_verify = self.hasher.hash("_dummy_timing_salt_")
+
+        if not self.hasher.verify(password.get_secret_value(), hash_to_verify):
             raise InvalidCredentials()
 
-        if not self.hasher.verify(password.get_secret_value(), user.hashed_password):
+        if not user:
             raise InvalidCredentials()
 
         if not user.active:

@@ -1,4 +1,5 @@
 import secrets
+from typing import Any, Callable, Optional
 
 from app.exceptions.token import TokenFormatInvalid
 
@@ -31,3 +32,26 @@ class StatefulTokenCodec:
 
     def verify_validator(self, validator: str, hashed: str) -> bool:
         return self.hasher.verify(validator, hashed)
+
+    async def resolve(
+        self,
+        raw_token: str,
+        fetch_by_selector: Callable[[str], Optional[Any]],
+        get_hash_from_record: Callable[[Any], str],
+    ) -> tuple[Any, bool]:
+        """Timing-safe token resolution.
+
+        Always runs bcrypt compare — even if the record is not found — to prevent
+        timing-based selector enumeration attacks.
+
+        Returns ``(record, validator_ok)``. The caller should check
+        ``record is None`` and ``not validator_ok`` separately.
+        """
+        selector, validator = self.split(raw_token)
+
+        record = await fetch_by_selector(selector)
+
+        hash_to_verify = get_hash_from_record(record) if record else self.hash_validator("_dummy_")
+        validator_ok = self.verify_validator(validator, hash_to_verify)
+
+        return record, validator_ok
