@@ -218,6 +218,59 @@ sequenceDiagram
 ```
 </details> 
 
+## API Example
+
+### Register a user
+
+```sh
+curl -X POST http://localhost:8000/api/v1/auth/register \
+  -H 'Content-Type: application/json' \
+  -d '{"username": "demo", "email": "demo@example.com", "password": "secret", "role_name": "user"}'
+```
+
+`202 Accepted` — verification email sent.
+
+### Confirm email
+
+```sh
+curl 'http://localhost:8000/api/v1/auth/confirm-email?token=<token_from_email>'
+```
+
+### Login (obtain tokens)
+
+```sh
+curl -X POST http://localhost:8000/api/v1/auth/login \
+  -H 'Content-Type: application/json' \
+  -d '{"username": "demo", "password": "secret"}'
+```
+
+If MFA is **disabled**, returns `200`:
+
+```json
+{
+  "access_token": "<access>",
+  "token_type": "Bearer",
+  "refresh_token": "<refresh>"
+}
+```
+
+If MFA is **enabled**, returns `202 MFA_REQUIRED` with a challenge token.
+
+### Refresh tokens
+
+```sh
+curl -X POST http://localhost:8000/api/v1/auth/refresh \
+  -H 'Content-Type: application/json' \
+  -d '{"refresh_token": "<refresh>"}'
+```
+
+### Use access token
+
+```sh
+curl http://localhost:8000/api/v1/users/me \
+  -H 'Authorization: Bearer <access>'
+```
+
 ## Configuration
 
 ```
