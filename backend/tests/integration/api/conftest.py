@@ -1,0 +1,337 @@
+import importlib
+import os
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from email.message import EmailMessage
+from pathlib import Path
+from time import time_ns
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
+from uuid import UUID, uuid4
+
+import jwt
+import pyotp
+import pytest
+import pytest_asyncio
+from alembic import command
+from alembic.config import Config
+from cryptography.fernet import Fernet
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import create_engine, delete, select, update
+from sqlalchemy.engine import make_url
+
+from app.api.dependencies.service import get_email_notification
+from app.clients.smtp_client import SMTPClient
+from app.containers.enums import Environment, LogLevel
+from app.db import session as db
+from app.db.models.challenge import Challenge
+from app.db.models.permission import Permission
+from app.db.models.role import Role
+from app.db.models.token import Token
+from app.db.models.user import User
+from app.db.models.user_mfa import UserMFA
+from app.notification.email_notification import EmailNotification
+from app.settings import AppSettings, DB_Settings, RedisSettings, Settings, SMTP_Settings, TokenSettings
+
+
+@dataclass(frozen=True)
+class Account:
+    id: UUID
+    email: str
+    username: str
+    password: str
+
+
+@dataclass
+class TestData:
+    usernames: set[str] = field(default_factory=set)
+    permission_ids: set[int] = field(default_factory=set)
+
+
+@dataclass
+class RecordingSMTPClient(SMTPClient):
+    messages: list[EmailMessage] = field(default_factory=list)
+    error: Exception | None = None
+
+    async def send(self, message: EmailMessage) -> None:
+        if self.error is not None:
+            raise self.error
+        self.messages.append(message)
+
+
+@pytest.fixture(scope="session")
+def migrated_database():
+    raw_url = os.environ.get("TEST_DATABASE_URL")
+    if not raw_url:
+        pytest.skip("Set TEST_DATABASE_URL; see tests/integration/api/README.md")
+    maintenance_url = make_url(raw_url)
+    if maintenance_url.get_backend_name() != "postgresql" or not (maintenance_url.database or "").endswith("_test"):
+        pytest.fail("TEST_DATABASE_URL must point to a PostgreSQL maintenance database ending in _test")
+
+    # The supplied DB is only used to CREATE/DROP our own uniquely named DB.
+    name = f"auth_api_{time_ns()}_{uuid4().hex[:8]}_test"
+    url = maintenance_url.set(database=name)
+    admin_engine = create_engine(maintenance_url.set(drivername="postgresql+psycopg2"), isolation_level="AUTOCOMMIT")
+    with admin_engine.connect() as connection:
+        connection.exec_driver_sql(f'CREATE DATABASE "{name}"')
+    try:
+        backend_dir = Path(__file__).resolve().parents[3]
+        config = Config(str(backend_dir / "alembic.ini"))
+        config.set_main_option("script_location", str(backend_dir / "alembic"))
+        with patch.dict(
+            os.environ,
+            {
+                "DB_HOST": url.host or "localhost",
+                "DB_PORT": str(url.port or 5432),
+                "DB_USER": url.username or "",
+                "DB_PASSWORD": url.password or "",
+                "DB_NAME": name,
+                "PGOPTIONS": "-c search_path=public",
+                "BOOTSTRAP_ADMIN_PASSWORD": "test-only-bootstrap-admin-password",
+                "BOOTSTRAP_USER_PASSWORD": "test-only-bootstrap-user-password",
+            },
+        ):
+            command.upgrade(config, "head")
+        yield url
+    finally:
+        with admin_engine.connect() as connection:
+            connection.exec_driver_sql(f'DROP DATABASE "{name}" WITH (FORCE)')
+        admin_engine.dispose()
+
+
+@pytest.fixture(scope="session")
+def test_settings(migrated_database):
+    url = migrated_database
+    return Settings(
+        _env_file=None,
+        app=AppSettings(
+            _env_file=None,
+            env=Environment.TEST,
+            app_host="127.0.0.1",
+            app_port="8000",
+            encryption_current_key=Fernet.generate_key().decode(),
+            bcrypt_cost=4,
+            log_level=LogLevel.WARNING,
+        ),
+        db=DB_Settings(
+            _env_file=None,
+            host=url.host or "localhost",
+            port=url.port or 5432,
+            user=url.username or "",
+            password=url.password or "",
+            name=url.database,
+        ),
+        token=TokenSettings(_env_file=None, secret_key="test-only-signing-key-for-database-integration"),
+        smtp=SMTP_Settings(_env_file=None, token="test-only", host="localhost", port=1025, web_port=8025),
+        redis=RedisSettings(_env_file=None, host="localhost", port=6379),
+    )
+
+
+@pytest_asyncio.fixture(scope="session", loop_scope="session")
+async def api_app(test_settings):
+    # init_db itself creates the application's pool and session factory using
+    # the temporary DB settings. No per-request DB dependency is overridden.
+    with patch.object(db, "engine", None), patch.object(db, "async_session_factory", None):
+        with patch("app.settings.get_settings", return_value=test_settings):
+            main = importlib.import_module("app.main")
+        app = main.app if main.app.state.settings is test_settings else main.create_app(test_settings)
+        try:
+            yield app
+        finally:
+            app.dependency_overrides.clear()
+            await db.engine.dispose()
+
+
+@pytest_asyncio.fixture(scope="function", loop_scope="session")
+async def test_data(api_app):
+    data = TestData()
+    try:
+        yield data
+    finally:
+        # No DELETE endpoint exists. Cleanup is infrastructure, not a test
+        # assertion, and only removes users/permissions registered by this test.
+        async with db.async_session_factory() as session:
+            ids = list((await session.scalars(select(User.id).where(User.username.in_(data.usernames)))).all())
+            for model in (Challenge, Token, UserMFA):
+                await session.execute(delete(model).where(model.user_id.in_(ids)))
+            await session.execute(delete(User).where(User.id.in_(ids)))
+            await session.execute(delete(Permission).where(Permission.id.in_(data.permission_ids)))
+            await session.commit()
+
+
+@pytest.fixture
+def user_payload_factory(test_data):
+    def make_payload(**overrides):
+        name = f"it-{time_ns()}-{uuid4().hex[:6]}"
+        payload = {"username": name, "email": f"{name}@example.com", "password": "test-account-password"}
+        payload.update(overrides)
+        if isinstance(payload.get("username"), str):
+            test_data.usernames.add(payload["username"])
+        return payload
+
+    return make_payload
+
+
+@pytest.fixture
+def registration_payload(user_payload_factory):
+    return user_payload_factory()
+
+
+@pytest.fixture
+def mailbox():
+    return RecordingSMTPClient()
+
+
+@pytest_asyncio.fixture(scope="function", loop_scope="session")
+async def api_client(api_app, test_data, mailbox):
+    original = api_app.dependency_overrides.copy()
+    api_app.dependency_overrides[get_email_notification] = lambda: EmailNotification(email_client=mailbox)
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=api_app, raise_app_exceptions=False), base_url="https://auth.localhost"
+        ) as client:
+            yield client
+    finally:
+        api_app.dependency_overrides.clear()
+        api_app.dependency_overrides.update(original)
+
+
+@pytest.fixture
+def email_token(mailbox):
+    def read_token(email, subject):
+        message = next(
+            message
+            for message in reversed(mailbox.messages)
+            if str(message["To"]) == email and message["Subject"] == subject
+        )
+        return parse_qs(urlsplit(message.get_content().strip().split()[-1]).query)["token"][0]
+
+    return read_token
+
+
+@pytest.fixture
+def account_state(api_app):
+    async def change(account, *, role=None, **values):
+        # Fixture-only arrangement for states without a public API (for example
+        # unconfirmed email). Assertions in test bodies always use HTTP.
+        async with db.async_session_factory() as session:
+            if role is not None:
+                values["role_id"] = (await session.scalars(select(Role.id).where(Role.name == role))).one()
+            await session.execute(update(User).where(User.id == account.id).values(**values))
+            await session.commit()
+
+    return change
+
+
+@pytest.fixture
+def account_factory(api_client, user_payload_factory, email_token, account_state):
+    async def create_account(*, role="user", active=True, email_confirmed=True):
+        payload = user_payload_factory()
+        registered = await api_client.post("/api/v1/auth/register", json=payload)
+        assert registered.status_code == 202, registered.text
+        if email_confirmed:
+            token = email_token(payload["email"], "Verify your email address")
+            confirmed = await api_client.get("/api/v1/auth/confirm-email", params={"token": token})
+            assert confirmed.status_code == 201, confirmed.text
+        # Registration doesn't expose the ID and unconfirmed accounts cannot
+        # log in. This lookup belongs only to fixture setup, not assertions.
+        async with db.async_session_factory() as session:
+            user_id = (await session.scalars(select(User.id).where(User.email == payload["email"]))).one()
+        account = Account(
+            id=user_id, email=payload["email"], username=payload["username"], password=payload["password"]
+        )
+        if role != "user" or not active:
+            await account_state(account, role=role, active=active)
+        return account
+
+    return create_account
+
+
+@pytest.fixture
+def access_token_factory(test_settings):
+    def create_access_token(account, *, is_admin=False, ttl=timedelta(minutes=5), signing_key=None, **claims):
+        now = datetime.now(UTC)
+        payload = {
+            "sub": str(account.id),
+            "is_admin": is_admin,
+            "iat": int(now.timestamp()),
+            "exp": int((now + ttl).timestamp()),
+            "aud": "iam",
+            "iss": "iam",
+        }
+        payload.update(claims)
+        if payload["sub"] is None:
+            del payload["sub"]
+        return jwt.encode(
+            payload, signing_key or test_settings.token.secret_key, algorithm=test_settings.token.jwt_algorithm
+        )
+
+    return create_access_token
+
+
+@pytest.fixture
+def login_account(api_client):
+    async def login(account):
+        response = await api_client.post(
+            "/api/v1/auth/login", json={"email": account.email, "password": account.password}
+        )
+        assert response.status_code == 200, response.text
+        assert response.cookies.get("access_token")
+        assert response.cookies.get("refresh_token")
+        return response
+
+    return login
+
+
+@pytest.fixture
+def expire_token(api_app):
+    async def expire(raw_token, *, challenge=False, revoked=False):
+        model = Challenge if challenge else Token
+        values = {"revoked": True} if revoked else {"expires_at": datetime.now(UTC) - timedelta(minutes=1)}
+        async with db.async_session_factory() as session:
+            await session.execute(update(model).where(model.selector == raw_token.split(".")[0]).values(**values))
+            await session.commit()
+
+    return expire
+
+
+@pytest.fixture
+def delete_account(api_app):
+    async def remove(account):
+        async with db.async_session_factory() as session:
+            for model in (Challenge, Token, UserMFA):
+                await session.execute(delete(model).where(model.user_id == account.id))
+            await session.execute(delete(User).where(User.id == account.id))
+            await session.commit()
+
+    return remove
+
+
+@pytest.fixture
+def permission_factory(test_data, api_app):
+    async def create_permissions():
+        async with db.async_session_factory() as session:
+            permissions = [
+                Permission(resource="users", action="read", description="Read users"),
+                Permission(resource="users", action="write", description="Write users"),
+            ]
+            session.add_all(permissions)
+            await session.commit()
+            test_data.permission_ids.update(permission.id for permission in permissions)
+
+    return create_permissions
+
+
+@pytest_asyncio.fixture(scope="function", loop_scope="session")
+async def mfa_account(account_factory, login_account, api_client):
+    account = await account_factory()
+    await login_account(account)
+    setup = await api_client.post("/api/v1/auth/mfa/enable")
+    assert setup.status_code == 200, setup.text
+    secret = parse_qs(urlsplit(setup.json()["uri"]).query)["secret"][0]
+    confirmed = await api_client.post(
+        "/api/v1/auth/mfa/verify",
+        json={"challenge_token": setup.json()["challenge_token"], "code": pyotp.TOTP(secret).now()},
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    return account, secret

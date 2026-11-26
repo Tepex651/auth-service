@@ -1,0 +1,387 @@
+"""HTTP scenarios for app.api.v1.routers.auth, backed by a real test database."""
+
+from urllib.parse import parse_qs, urlsplit
+
+import pyotp
+import pytest
+
+pytestmark = [pytest.mark.postgres, pytest.mark.asyncio(loop_scope="session")]
+REGISTER_URL = "/api/v1/auth/register"
+
+
+def credentials(payload):
+    return {"email": payload["email"], "password": payload["password"]}
+
+
+async def test_registration_confirmation_login_and_profile(api_client, mailbox, email_token, registration_payload):
+    response = await api_client.post(REGISTER_URL, json=registration_payload)
+    assert response.status_code == 202
+    assert response.json() == {"message": "Check your email to verify", "email": registration_payload["email"]}
+    assert not response.headers.get_list("set-cookie")
+    assert len(mailbox.messages) == 1
+    assert str(mailbox.messages[0]["To"]) == registration_payload["email"]
+    assert mailbox.messages[0]["Subject"] == "Verify your email address"
+    assert (await api_client.post("/api/v1/auth/login", json=credentials(registration_payload))).status_code == 403
+    token = email_token(registration_payload["email"], "Verify your email address")
+    confirmed = await api_client.get("/api/v1/auth/confirm-email", params={"token": token})
+    assert confirmed.status_code == 201
+    login = await api_client.post("/api/v1/auth/login", json=credentials(registration_payload))
+    assert login.status_code == 200
+    assert login.cookies.get("access_token")
+    assert login.cookies.get("refresh_token")
+    profile = await api_client.get("/api/v1/users/me")
+    assert profile.status_code == 200
+    assert profile.json()["email"] == registration_payload["email"]
+    assert profile.json()["username"] == registration_payload["username"]
+    assert "hashed_password" not in profile.json()
+    replay = await api_client.get("/api/v1/auth/confirm-email", params={"token": token})
+    assert replay.status_code == 400
+    assert replay.json()["error"] == "challenge_already_consumed"
+
+
+async def test_registration_cannot_assign_privileges_from_request(api_client, email_token, registration_payload):
+    payload = dict(
+        registration_payload,
+        role_name="admin",
+        role="admin",
+        role_id=1,
+        is_admin=True,
+        email_confirmed=True,
+        mfa_enabled=True,
+    )
+    assert (await api_client.post(REGISTER_URL, json=payload)).status_code == 202
+    assert (await api_client.post("/api/v1/auth/login", json=credentials(payload))).status_code == 403
+    token = email_token(payload["email"], "Verify your email address")
+    assert (await api_client.get("/api/v1/auth/confirm-email", params={"token": token})).status_code == 201
+    login = await api_client.post("/api/v1/auth/login", json=credentials(payload))
+    assert login.status_code == 200
+    assert login.cookies.get("access_token")
+    profile = await api_client.get("/api/v1/users/me")
+    assert profile.status_code == 200
+    assert (await api_client.get(f"/api/v1/users/{profile.json()['id']}")).status_code == 403
+
+
+@pytest.mark.parametrize("duplicate_field", ["email", "username"])
+async def test_duplicate_registration_does_not_replace_original_account(
+    api_client, mailbox, email_token, registration_payload, user_payload_factory, duplicate_field
+):
+    assert (await api_client.post(REGISTER_URL, json=registration_payload)).status_code == 202
+    payload = user_payload_factory(**{duplicate_field: registration_payload[duplicate_field]})
+    payload["password"] = "different-registration-password"
+    response = await api_client.post(REGISTER_URL, json=payload)
+    assert response.status_code == 409, response.text
+    assert response.json()["error"] == "user_already_exists"
+    assert len(mailbox.messages) == 1
+    assert not response.headers.get_list("set-cookie")
+    token = email_token(registration_payload["email"], "Verify your email address")
+    assert (await api_client.get("/api/v1/auth/confirm-email", params={"token": token})).status_code == 201
+    assert (await api_client.post("/api/v1/auth/login", json=credentials(registration_payload))).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"email": "invalid-email"}, {"password": "abc"}, {"username": None}, {"password": "invalid\x00password"}],
+    ids=["invalid-email", "short-password", "null-username", "null-byte-password"],
+)
+async def test_invalid_registration_does_not_reserve_account(api_client, mailbox, registration_payload, change):
+    response = await api_client.post(REGISTER_URL, json=dict(registration_payload, **change))
+    assert response.status_code == 422
+    assert mailbox.messages == []
+    assert not response.headers.get_list("set-cookie")
+    assert (await api_client.post(REGISTER_URL, json=registration_payload)).status_code == 202
+    assert len(mailbox.messages) == 1
+
+
+async def test_smtp_failure_allows_registration_retry(api_client, mailbox, registration_payload):
+    mailbox.error = RuntimeError("Simulated SMTP outage")
+    response = await api_client.post(REGISTER_URL, json=registration_payload)
+    assert response.status_code == 500
+    assert mailbox.messages == []
+    assert not response.headers.get_list("set-cookie")
+    mailbox.error = None
+    retry = await api_client.post(REGISTER_URL, json=registration_payload)
+    assert retry.status_code == 202
+    assert len(mailbox.messages) == 1
+
+
+@pytest.mark.parametrize("state", ["unknown", "tampered", "expired"])
+async def test_confirm_email_rejects_invalid_challenge(
+    api_client, email_token, registration_payload, expire_token, state
+):
+    assert (await api_client.post(REGISTER_URL, json=registration_payload)).status_code == 202
+    token = email_token(registration_payload["email"], "Verify your email address")
+    selector, validator = token.split(".")
+    if state == "unknown":
+        token = f"unknown-selector.{validator}"
+    elif state == "tampered":
+        token = f"{selector}.{validator}x"
+    else:
+        await expire_token(token, challenge=True)
+    response = await api_client.get("/api/v1/auth/confirm-email", params={"token": token})
+    assert response.status_code == (404 if state == "unknown" else 400)
+    assert (await api_client.post("/api/v1/auth/login", json=credentials(registration_payload))).status_code == 403
+    if state != "expired":
+        valid = email_token(registration_payload["email"], "Verify your email address")
+        assert (await api_client.get("/api/v1/auth/confirm-email", params={"token": valid})).status_code == 201
+
+
+async def test_login_creates_working_session(api_client, account_factory, login_account):
+    account = await account_factory()
+    response = await login_account(account)
+    assert response.json() == {"message": "Authentication successful"}
+    for cookie in response.headers.get_list("set-cookie"):
+        assert "HttpOnly" in cookie
+        assert "SameSite=lax" in cookie
+    profile = await api_client.get("/api/v1/users/me")
+    assert profile.status_code == 200
+    assert profile.json()["id"] == str(account.id)
+    assert profile.json()["last_login_at"] is not None
+
+
+async def test_login_unknown_email_and_wrong_password_have_same_public_error(api_client, account_factory):
+    account = await account_factory()
+    wrong = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": "wrong-password"})
+    unknown = await api_client.post(
+        "/api/v1/auth/login", json={"email": "unknown@example.com", "password": "wrong-password"}
+    )
+    assert wrong.status_code == unknown.status_code == 401
+    assert wrong.json() == unknown.json()
+    assert not wrong.headers.get_list("set-cookie")
+    assert not unknown.headers.get_list("set-cookie")
+
+
+@pytest.mark.parametrize("state", ["disabled", "unverified"])
+async def test_login_rejects_unavailable_account(api_client, account_factory, state):
+    account = await account_factory(active=state != "disabled", email_confirmed=state != "unverified")
+    response = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+    assert response.status_code == 403
+    assert not response.headers.get_list("set-cookie")
+    assert (await api_client.get("/api/v1/users/me")).status_code == 401
+
+
+async def test_refresh_issues_working_session(api_client, account_factory, login_account):
+    account = await account_factory()
+    first = await login_account(account)
+    refreshed = await api_client.post("/api/v1/auth/refresh")
+    assert refreshed.status_code == 200
+    assert refreshed.cookies.get("access_token")
+    assert refreshed.cookies["refresh_token"] != first.cookies["refresh_token"]
+    profile = await api_client.get("/api/v1/users/me")
+    assert profile.status_code == 200
+    assert profile.json()["id"] == str(account.id)
+
+
+async def test_refresh_rejects_old_token_after_rotation(api_client, account_factory, login_account):
+    first = await login_account(await account_factory())
+    old_token = first.cookies["refresh_token"]
+    assert (await api_client.post("/api/v1/auth/refresh")).status_code == 200
+    api_client.cookies.clear()
+    api_client.cookies.set("refresh_token", old_token)
+    assert (await api_client.post("/api/v1/auth/refresh")).status_code == 401
+
+
+@pytest.mark.parametrize("state", ["revoked", "expired"])
+async def test_refresh_rejects_unusable_token(api_client, account_factory, login_account, expire_token, state):
+    logged_in = await login_account(await account_factory())
+    await expire_token(logged_in.cookies["refresh_token"], revoked=state == "revoked")
+    response = await api_client.post("/api/v1/auth/refresh")
+    assert response.status_code == 401
+    assert not response.headers.get_list("set-cookie")
+
+
+@pytest.mark.parametrize("values", [{"active": False}, {"email_confirmed": False}], ids=["disabled", "unverified"])
+async def test_refresh_checks_current_account_state(api_client, account_factory, login_account, account_state, values):
+    account = await account_factory()
+    await login_account(account)
+    await account_state(account, **values)
+    response = await api_client.post("/api/v1/auth/refresh")
+    assert response.status_code == 403
+    assert not response.headers.get_list("set-cookie")
+
+
+async def test_logout_clears_cookies_and_revokes_refresh(api_client, account_factory, login_account):
+    logged_in = await login_account(await account_factory())
+    refresh = logged_in.cookies["refresh_token"]
+    response = await api_client.post("/api/v1/auth/logout")
+    assert response.status_code == 204
+    assert response.content == b""
+    assert not api_client.cookies.get("access_token")
+    assert not api_client.cookies.get("refresh_token")
+    assert (await api_client.get("/api/v1/users/me")).status_code == 401
+    api_client.cookies.set("refresh_token", refresh)
+    assert (await api_client.post("/api/v1/auth/refresh")).status_code == 401
+
+
+async def test_logout_without_session_is_idempotent(api_client):
+    assert (await api_client.post("/api/v1/auth/logout")).status_code == 204
+    assert (await api_client.post("/api/v1/auth/logout")).status_code == 204
+
+
+async def test_password_reset_changes_credentials_and_revokes_old_session(
+    api_client, account_factory, login_account, email_token
+):
+    account = await account_factory()
+    logged_in = await login_account(account)
+    old_refresh = logged_in.cookies["refresh_token"]
+    assert (await api_client.post("/api/v1/auth/reset-password", json={"email": account.email})).status_code == 200
+    token = email_token(account.email, "Reset your password")
+    body = {"token": token, "new_password": "reset-password-new", "confirm_password": "reset-password-new"}
+    assert (await api_client.post("/api/v1/auth/reset-password/confirm", data=body)).status_code == 200
+    api_client.cookies.clear()
+    api_client.cookies.set("refresh_token", old_refresh)
+    assert (await api_client.post("/api/v1/auth/refresh")).status_code == 401
+    api_client.cookies.clear()
+    assert (
+        await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+    ).status_code == 401
+    accepted = await api_client.post(
+        "/api/v1/auth/login", json={"email": account.email, "password": body["new_password"]}
+    )
+    assert accepted.status_code == 200
+    assert (await api_client.get("/api/v1/users/me")).status_code == 200
+    assert (await api_client.post("/api/v1/auth/reset-password/confirm", data=body)).status_code == 400
+
+
+async def test_password_reset_unknown_email_has_same_public_response(api_client, account_factory, mailbox):
+    account = await account_factory()
+    known = await api_client.post("/api/v1/auth/reset-password", json={"email": account.email})
+    unknown = await api_client.post("/api/v1/auth/reset-password", json={"email": "unknown@example.com"})
+    assert known.status_code == unknown.status_code == 200
+    assert known.json() == unknown.json()
+    assert len([message for message in mailbox.messages if message["Subject"] == "Reset your password"]) == 1
+
+
+@pytest.mark.parametrize("case", ["mismatch", "expired"])
+async def test_reset_rejection_preserves_old_credentials(api_client, account_factory, email_token, expire_token, case):
+    account = await account_factory()
+    assert (await api_client.post("/api/v1/auth/reset-password", json={"email": account.email})).status_code == 200
+    token = email_token(account.email, "Reset your password")
+    if case == "expired":
+        await expire_token(token, challenge=True)
+    body = {
+        "token": token,
+        "new_password": "new-password",
+        "confirm_password": "different" if case == "mismatch" else "new-password",
+    }
+    response = await api_client.post("/api/v1/auth/reset-password/confirm", data=body)
+    assert response.status_code == (422 if case == "mismatch" else 400)
+    assert (
+        await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+    ).status_code == 200
+    if case == "mismatch":
+        body["confirm_password"] = body["new_password"]
+        assert (await api_client.post("/api/v1/auth/reset-password/confirm", data=body)).status_code == 200
+
+
+async def test_email_verification_token_cannot_reset_password(api_client, email_token, registration_payload):
+    assert (await api_client.post(REGISTER_URL, json=registration_payload)).status_code == 202
+    token = email_token(registration_payload["email"], "Verify your email address")
+    response = await api_client.post(
+        "/api/v1/auth/reset-password/confirm",
+        data={"token": token, "new_password": "new-password", "confirm_password": "new-password"},
+    )
+    assert response.status_code == 400
+    assert (await api_client.get("/api/v1/auth/confirm-email", params={"token": token})).status_code == 201
+    assert (await api_client.post("/api/v1/auth/login", json=credentials(registration_payload))).status_code == 200
+
+
+async def test_password_reset_token_cannot_confirm_email(api_client, account_factory, email_token):
+    account = await account_factory(email_confirmed=False)
+    assert (await api_client.post("/api/v1/auth/reset-password", json={"email": account.email})).status_code == 200
+    token = email_token(account.email, "Reset your password")
+    assert (await api_client.get("/api/v1/auth/confirm-email", params={"token": token})).status_code == 400
+    assert (
+        await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+    ).status_code == 403
+
+
+@pytest.mark.parametrize("action", ["enable", "disable"])
+async def test_mfa_management_requires_session(api_client, action):
+    assert (await api_client.post(f"/api/v1/auth/mfa/{action}")).status_code == 401
+
+
+async def test_mfa_setup_requires_correct_code(api_client, account_factory, login_account):
+    account = await account_factory()
+    await login_account(account)
+    setup = await api_client.post("/api/v1/auth/mfa/enable")
+    assert setup.status_code == 200
+    data = setup.json()
+    secret = parse_qs(urlsplit(data["uri"]).query)["secret"][0]
+    rejected = await api_client.post(
+        "/api/v1/auth/mfa/verify", json={"challenge_token": data["challenge_token"], "code": "invalid"}
+    )
+    assert rejected.status_code == 400
+    accepted = await api_client.post(
+        "/api/v1/auth/mfa/verify", json={"challenge_token": data["challenge_token"], "code": pyotp.TOTP(secret).now()}
+    )
+    assert accepted.status_code == 200
+    assert (await api_client.post("/api/v1/auth/mfa/enable")).status_code == 400
+    replay = await api_client.post(
+        "/api/v1/auth/mfa/verify", json={"challenge_token": data["challenge_token"], "code": pyotp.TOTP(secret).now()}
+    )
+    assert replay.status_code == 400
+    api_client.cookies.clear()
+    login = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+    assert "challenge_token" in login.json()
+    assert not login.headers.get_list("set-cookie")
+
+
+async def test_mfa_login_completes_with_session(api_client, mfa_account):
+    account, secret = mfa_account
+    api_client.cookies.clear()
+    started = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+    assert started.status_code == 200
+    assert not started.headers.get_list("set-cookie")
+    token = started.json()["challenge_token"]
+    verified = await api_client.post(
+        "/api/v1/auth/mfa/verify", json={"challenge_token": token, "code": pyotp.TOTP(secret).now()}
+    )
+    assert verified.status_code == 200
+    assert verified.cookies.get("access_token")
+    assert verified.cookies.get("refresh_token")
+    assert (await api_client.get("/api/v1/users/me")).status_code == 200
+
+
+async def test_mfa_refresh_requires_verification_before_issuing_session(api_client, mfa_account):
+    _, secret = mfa_account
+    response = await api_client.post("/api/v1/auth/refresh")
+    assert response.status_code == 200
+    assert "challenge_token" in response.json()
+    assert not response.headers.get_list("set-cookie")
+    verified = await api_client.post(
+        "/api/v1/auth/mfa/verify",
+        json={"challenge_token": response.json()["challenge_token"], "code": pyotp.TOTP(secret).now()},
+    )
+    assert verified.status_code == 200
+    assert verified.cookies.get("access_token")
+    assert verified.cookies.get("refresh_token")
+
+
+async def test_mfa_disable_does_not_disclose_existing_secret(api_client, mfa_account):
+    _, secret = mfa_account
+    response = await api_client.post("/api/v1/auth/mfa/disable")
+    assert response.status_code == 200
+    assert "challenge_token" in response.json()
+    assert "uri" not in response.json()
+    assert secret not in response.text
+
+
+async def test_mfa_disable_requires_code_and_allows_password_login(api_client, mfa_account):
+    account, secret = mfa_account
+    requested = await api_client.post("/api/v1/auth/mfa/disable")
+    assert requested.status_code == 200
+    token = requested.json()["challenge_token"]
+    bad = await api_client.post("/api/v1/auth/mfa/verify", json={"challenge_token": token, "code": "invalid"})
+    assert bad.status_code == 400
+    api_client.cookies.clear()
+    still_protected = await api_client.post(
+        "/api/v1/auth/login", json={"email": account.email, "password": account.password}
+    )
+    assert "challenge_token" in still_protected.json()
+    good = await api_client.post(
+        "/api/v1/auth/mfa/verify", json={"challenge_token": token, "code": pyotp.TOTP(secret).now()}
+    )
+    assert good.status_code == 200
+    logged_in = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+    assert logged_in.cookies.get("access_token")
+    assert (await api_client.get("/api/v1/users/me")).status_code == 200
