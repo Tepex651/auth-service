@@ -43,34 +43,34 @@ async def test_authenticate_success(
     user_repository,
     hasher,
 ):
-    username = "testuser"
+    email = "testuser@test.com"
     password = "testpassword"
     hashed_password = "hashed_testpassword"
 
     user = User(
         id=uuid4(),
-        username=username,
-        email="test_email@test.com",
+        username="username",
+        email=email,
         hashed_password=hashed_password,
         active=True,
         email_confirmed=True,
     )
     hasher.verify.return_value = True
-    user_repository.get_by_username.return_value = user
+    user_repository.get_by_email.return_value = user
 
-    authenticated_user = await user_service.authenticate(username=username, password=SecretStr(password))
+    authenticated_user = await user_service.authenticate(email=email, password=SecretStr(password))
 
     assert authenticated_user == user
 
 
-async def test_authenticate_invalid_username(
+async def test_authenticate_invalid_email(
     user_service: UserService,
     user_repository,
 ):
-    user_repository.get_by_username.return_value = None
+    user_repository.get_by_email.return_value = None
 
     with pytest.raises(InvalidCredentials):
-        await user_service.authenticate(username="invaliduser", password=SecretStr("somepassword"))
+        await user_service.authenticate(email="invaliduser@test.com", password=SecretStr("somepassword"))
 
 
 async def test_authenticate_invalid_password(
@@ -78,22 +78,22 @@ async def test_authenticate_invalid_password(
     user_repository,
     hasher,
 ):
-    username = "testuser"
+    email = "testuser@test.com"
     wrong_password = "wrongpassword"
     hashed_password = "hashed_correctpassword"
 
     user = User(
         id=uuid4(),
-        username=username,
-        email="test@test.com",
+        username="username",
+        email=email,
         hashed_password=hashed_password,
         active=True,
     )
     hasher.verify.side_effect = lambda secret, hashed: secret == hashed_password and hashed == hashed_password
-    user_repository.get_by_username.return_value = user
+    user_repository.get_by_email.return_value = user
 
     with pytest.raises(InvalidCredentials):
-        await user_service.authenticate(username=username, password=SecretStr(wrong_password))
+        await user_service.authenticate(email=email, password=SecretStr(wrong_password))
 
 
 async def test_authenticate_inactive_account(
@@ -101,21 +101,21 @@ async def test_authenticate_inactive_account(
     user_repository,
     hasher,
 ):
-    username = "testuser"
+    email = "testuser@test.com"
     password = "testpassword"
     hashed_password = "hashed_testpassword"
 
     user = User(
         id=uuid4(),
-        username=username,
-        email="test@test.com",
+        username="username",
+        email=email,
         hashed_password=hashed_password,
         active=False,
     )
     hasher.verify.return_value = True
-    user_repository.get_by_username.return_value = user
+    user_repository.get_by_email.return_value = user
     with pytest.raises(AccountDisabled):
-        await user_service.authenticate(username=username, password=SecretStr(password))
+        await user_service.authenticate(email=email, password=SecretStr(password))
 
 
 ################################# TEST CREATE USER #################################
@@ -149,8 +149,17 @@ async def test_create_user_success(
         username=username,
         password=SecretStr(password),
         email=email,
-        role_name=role_name,
     )
+
+    role_repository.get_by_name.assert_awaited_once_with("user")
+    hasher.hash.assert_called_once_with(password)
+    user_repository.insert.assert_awaited_once_with(
+        username=username,
+        hashed_password=f"hashed_{password}",
+        email=email,
+        role_id=role.id,
+    )
+    assert created_user is new_user
 
     assert created_user == new_user
 
@@ -166,7 +175,6 @@ async def test_create_user_raises_if_role_not_exists(
             username="newuser",
             password=SecretStr("newpassword"),
             email="test@test.com",
-            role_name=Roles.USER.value,
         )
 
 
@@ -192,7 +200,6 @@ async def test_create_user_raises_if_creation_failed(
             username="newuser",
             password=SecretStr("newpassword"),
             email="test@test.com",
-            role_name=Roles.USER.value,
         )
 
 
