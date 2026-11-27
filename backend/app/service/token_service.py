@@ -7,6 +7,7 @@ import structlog
 
 from app.containers.auth import AuthTokens, GeneratedToken
 from app.db.models.token import Token
+from app.exceptions.auth import InvalidRefreshToken
 from app.exceptions.token import TokenCreationFailed, TokenExpired, TokenNotFound, TokenRevoked, TokenValidatorMismatch
 from app.logger import logger
 from app.repository.token import TokenRepository
@@ -182,6 +183,12 @@ class TokenService:
             access_token=access_token,
             refresh_token=refresh_token,
         )
+
+    async def rotate_tokens(self, *, refresh_token_id: UUID, user_id: UUID, is_admin: bool) -> AuthTokens:
+        if not await self.token_repository.revoke_active_by_id(token_id=refresh_token_id, user_id=user_id):
+            raise InvalidRefreshToken()
+
+        return await self.issue_tokens(user_id=user_id, is_admin=is_admin)
 
     async def revoke_token(self, token_id: UUID) -> None:
         """

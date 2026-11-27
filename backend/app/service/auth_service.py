@@ -8,7 +8,8 @@ from app.containers.enums import ChallengeType
 from app.containers.mfa import MFAEnableRequired, MFAVerificationRequired
 from app.db.models.challenge import Challenge
 from app.db.models.user import User
-from app.exceptions.challenge import UnsupportedChallengeType
+from app.exceptions.auth import AccountDisabled
+from app.exceptions.challenge import InvalidChallengeToken, UnsupportedChallengeType
 from app.exceptions.mfa import InvalidMFACode
 from app.notification.email_notification import EmailNotification
 from app.service.challenge_service import ChallengeService
@@ -49,18 +50,25 @@ class AuthService:
             ChallengeType.REFRESH: self._continue_refresh_after_mfa,
         }
 
-    async def _complete_login(self, user_id: UUID) -> AuthTokens:
+    async def _get_session_user(self, user_id: UUID) -> User:
         user = await self.user_service.get_user(user_id)
+        if not user.active or not user.email_confirmed:
+            raise AccountDisabled()
+        return user
+
+    async def _complete_login(self, user_id: UUID) -> AuthTokens:
+        user = await self._get_session_user(user_id)
         await self.user_service.update_last_login_now(user_id=user_id)
         tokens = await self.token_service.issue_tokens(user_id=user_id, is_admin=user.is_admin)
         self.logger.info("User logged in", user_id=user_id)
 
         return tokens
 
-    async def _complete_refresh(self, user_id: UUID) -> AuthTokens:
-        user = await self.user_service.get_user(user_id)
-        tokens = await self.token_service.issue_tokens(user_id=user_id, is_admin=user.is_admin)
-        self.logger.info("Token refreshed", user_id=user_id)
+    async def _complete_refresh(self, user: User, refresh_token_id: UUID) -> AuthTokens:
+        tokens = await self.token_service.rotate_tokens(
+            refresh_token_id=refresh_token_id, user_id=user.id, is_admin=user.is_admin
+        )
+        self.logger.info("Token refreshed", user_id=user.id)
 
         return tokens
 
@@ -87,10 +95,17 @@ class AuthService:
         )
 
     async def _continue_refresh_after_mfa(self, challenge: Challenge) -> AuthTokens:
-        tokens = await self._complete_refresh(user_id=challenge.user_id)
-        await self.challenge_service.finish_challenge(challenge_selector=challenge.selector)
+        token_id = (challenge.payload or {}).get("refresh_token_id")
+        if not isinstance(token_id, str):
+            raise InvalidChallengeToken()
+        try:
+            refresh_token_id = UUID(token_id)
+        except ValueError as exc:
+            raise InvalidChallengeToken() from exc
 
-        return tokens
+        user = await self._get_session_user(challenge.user_id)
+        await self.challenge_service.finish_challenge(challenge_selector=challenge.selector)
+        return await self._complete_refresh(user, refresh_token_id)
 
     async def register(self, username: str, password: SecretStr, email: EmailStr) -> User:
         user = await self.user_service.create_user(
@@ -124,16 +139,17 @@ class AuthService:
 
     async def refresh_tokens(self, refresh_token: str) -> AuthResult:
         token = await self.token_service.resolve_refresh_token(raw_token=refresh_token)
-        user = await self.user_service.get_user(user_id=token.user_id)
+        user = await self._get_session_user(token.user_id)
 
         if user.mfa_enabled:
             challenge_token = await self.challenge_service.start_challenge(
                 challenge_type=ChallengeType.REFRESH,
                 user_id=user.id,
+                payload={"refresh_token_id": str(token.id)},
             )
             return MFAVerificationRequired(challenge_token=challenge_token)
 
-        return await self._complete_refresh(user_id=user.id)
+        return await self._complete_refresh(user, token.id)
 
     async def change_password(self, user_id: UUID, old_password: SecretStr, new_password: SecretStr) -> AuthTokens:
         user = await self.user_service.change_password(
@@ -196,7 +212,7 @@ class AuthService:
             challenge_token=token,
         )
 
-    async def verify_mfa_challenge(self, code: str, challenge_token: str) -> None:
+    async def verify_mfa_challenge(self, code: str, challenge_token: str) -> AuthTokens | None:
         challenge = await self.challenge_service.get_challenge(challenge_token=challenge_token)
         self.logger.info("Start verify token", challenge_type=challenge.challenge_type)
 
@@ -210,4 +226,4 @@ class AuthService:
             self.logger.error("Unsupported challenge type. Please implement logic for %s", challenge.challenge_type)
             raise UnsupportedChallengeType("Unsupported challenge type")
 
-        await resume_func(challenge=challenge)
+        return await resume_func(challenge=challenge)

@@ -6,14 +6,13 @@ from app.api.dependencies.auth import get_current_user
 from app.api.dependencies.service import get_auth_service
 from app.api.v1.schemas.queries.token import ResetPasswordQuery
 from app.api.v1.schemas.requests.mfa import ConfirmMFASetupRequest
-from app.api.v1.schemas.requests.token import LogoutRequest
 from app.api.v1.schemas.requests.user import (
     ConfirmResetUserPasswordRequest,
     CreateUserRequest,
     LoginUserRequest,
     ResetUserPasswordRequest,
 )
-from app.api.v1.schemas.responses.mfa import MFAEnableResponse
+from app.api.v1.schemas.responses.mfa import MFAEnableResponse, MFARequiredResponse
 from app.api.v1.schemas.responses.token import AuthenticationSuccessResponse, LoginResponse
 from app.api.v1.schemas.responses.user import RegisterResponse, ResetPasswordResponse
 from app.containers.auth import AuthTokens
@@ -21,6 +20,18 @@ from app.db.models.user import User
 from app.service.auth_service import AuthService
 
 router = APIRouter(prefix="/v1/auth", tags=["authentication"])
+
+
+def _set_session_cookies(response: Response, tokens: AuthTokens) -> None:
+    for name, token in (("access_token", tokens.access_token), ("refresh_token", tokens.refresh_token)):
+        response.set_cookie(
+            key=name,
+            value=token.value,
+            httponly=True,
+            secure=False,
+            samesite="lax",
+            max_age=token.expires_in,
+        )
 
 
 @router.post(
@@ -44,62 +55,32 @@ async def login(
     credentials: LoginUserRequest,
     response: Response,
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
-):
+) -> LoginResponse:
     result = await auth_service.login(email=credentials.email, password=credentials.password)
 
     if isinstance(result, AuthTokens):
-        response.set_cookie(
-            key="access_token",
-            value=result.access_token.value,
-            httponly=True,
-            secure=False,
-            samesite="lax",
-            max_age=result.access_token.expires_in,
-        )
+        _set_session_cookies(response, result)
+        return AuthenticationSuccessResponse()
 
-        response.set_cookie(
-            key="refresh_token",
-            value=result.refresh_token.value,
-            httponly=True,
-            secure=False,
-            samesite="lax",
-            max_age=result.refresh_token.expires_in,
-        )
-
-    return result
+    return MFARequiredResponse(challenge_token=result.challenge_token)
 
 
 @router.post(
     "/refresh",
-    response_model=AuthenticationSuccessResponse,
+    response_model=LoginResponse,
 )
 async def refresh(
     response: Response,
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
     refresh_token: str = Cookie(),
-):
+) -> LoginResponse:
     result = await auth_service.refresh_tokens(refresh_token)
 
     if isinstance(result, AuthTokens):
-        response.set_cookie(
-            key="access_token",
-            value=result.access_token.value,
-            httponly=True,
-            secure=False,
-            samesite="lax",
-            max_age=result.access_token.expires_in,
-        )
+        _set_session_cookies(response, result)
+        return AuthenticationSuccessResponse()
 
-        response.set_cookie(
-            key="refresh_token",
-            value=result.refresh_token.value,
-            httponly=True,
-            secure=False,
-            samesite="lax",
-            max_age=result.refresh_token.expires_in,
-        )
-
-    return result
+    return MFARequiredResponse(challenge_token=result.challenge_token)
 
 
 @router.post(
@@ -160,9 +141,14 @@ async def enable_mfa(
 @router.post("/mfa/verify")
 async def varify_mfa(
     body: ConfirmMFASetupRequest,
+    response: Response,
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
-):
-    await auth_service.verify_mfa_challenge(code=body.code, challenge_token=body.challenge_token)
+) -> AuthenticationSuccessResponse | None:
+    tokens = await auth_service.verify_mfa_challenge(code=body.code, challenge_token=body.challenge_token)
+    if tokens is not None:
+        _set_session_cookies(response, tokens)
+        return AuthenticationSuccessResponse()
+    return None
 
 
 @router.post("/mfa/disable", response_model=MFAEnableResponse)

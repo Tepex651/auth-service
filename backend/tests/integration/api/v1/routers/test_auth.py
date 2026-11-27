@@ -343,18 +343,56 @@ async def test_mfa_login_completes_with_session(api_client, mfa_account):
 
 
 async def test_mfa_refresh_requires_verification_before_issuing_session(api_client, mfa_account):
-    _, secret = mfa_account
+    account, secret = mfa_account
+    original_refresh = api_client.cookies["refresh_token"]
     response = await api_client.post("/api/v1/auth/refresh")
     assert response.status_code == 200
-    assert "challenge_token" in response.json()
+    challenge_token = response.json()["challenge_token"]
     assert not response.headers.get_list("set-cookie")
+
+    rejected = await api_client.post(
+        "/api/v1/auth/mfa/verify", json={"challenge_token": challenge_token, "code": "invalid"}
+    )
+    assert rejected.status_code == 400
+    assert not rejected.headers.get_list("set-cookie")
+    assert api_client.cookies["refresh_token"] == original_refresh
+
+    pending = await api_client.post("/api/v1/auth/refresh")
+    assert pending.status_code == 200
+
+    login = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+    assert login.status_code == 200
+    other_session = await api_client.post(
+        "/api/v1/auth/mfa/verify",
+        json={"challenge_token": login.json()["challenge_token"], "code": pyotp.TOTP(secret).now()},
+    )
+    assert other_session.status_code == 200
+    other_refresh = other_session.cookies["refresh_token"]
+
     verified = await api_client.post(
         "/api/v1/auth/mfa/verify",
-        json={"challenge_token": response.json()["challenge_token"], "code": pyotp.TOTP(secret).now()},
+        json={"challenge_token": challenge_token, "code": pyotp.TOTP(secret).now()},
     )
     assert verified.status_code == 200
     assert verified.cookies.get("access_token")
-    assert verified.cookies.get("refresh_token")
+    new_refresh = verified.cookies["refresh_token"]
+    assert new_refresh != original_refresh
+
+    still_pending = await api_client.post(
+        "/api/v1/auth/mfa/verify",
+        json={"challenge_token": pending.json()["challenge_token"], "code": pyotp.TOTP(secret).now()},
+    )
+    assert still_pending.status_code == 401
+    assert not still_pending.headers.get_list("set-cookie")
+
+    assert "challenge_token" in (await api_client.post("/api/v1/auth/refresh")).json()
+    api_client.cookies.clear()
+    api_client.cookies.set("refresh_token", original_refresh)
+    assert (await api_client.post("/api/v1/auth/refresh")).status_code == 401
+
+    api_client.cookies.clear()
+    api_client.cookies.set("refresh_token", other_refresh)
+    assert "challenge_token" in (await api_client.post("/api/v1/auth/refresh")).json()
 
 
 async def test_mfa_disable_does_not_disclose_existing_secret(api_client, mfa_account):

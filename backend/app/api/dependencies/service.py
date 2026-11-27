@@ -33,7 +33,8 @@ def get_settings_dep(request: Request):
 
 
 SettingsDep = Annotated[Settings, Depends(get_settings_dep)]
-DBSessionDep = Annotated[AsyncSession, Depends(get_db_session)]
+# Commit before sending a response that may contain newly issued session cookies.
+DBSessionDep = Annotated[AsyncSession, Depends(get_db_session, scope="function")]
 
 
 def get_token_service(
@@ -93,6 +94,7 @@ def get_challenge_service(settings: SettingsDep, db_session: DBSessionDep) -> Ch
         ttl_map={
             ChallengeType.PASSWORD_RESET: settings.token.reset_ttl,
             ChallengeType.LOGIN: settings.token.mfa_challenge_ttl,
+            ChallengeType.REFRESH: settings.token.mfa_challenge_ttl,
             ChallengeType.MFA_ENABLE: settings.token.mfa_challenge_ttl,
             ChallengeType.MFA_DISABLE: settings.token.mfa_challenge_ttl,
             ChallengeType.EMAIL_VERIFICATION: settings.token.mfa_challenge_ttl,

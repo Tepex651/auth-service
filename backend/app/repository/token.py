@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.db.models.token import Token
@@ -40,6 +40,21 @@ class TokenRepository(BaseRepository[Token]):
         stmt = update(Token).where(Token.id == token_id).values(revoked=True)
 
         await self.session.execute(stmt)
+
+    async def revoke_active_by_id(self, token_id: UUID, user_id: UUID) -> bool:
+        stmt = (
+            update(Token)
+            .where(
+                Token.id == token_id,
+                Token.user_id == user_id,
+                Token.revoked.is_(False),
+                Token.expires_at > func.clock_timestamp(),
+            )
+            .values(revoked=True)
+            .returning(Token.id)
+        )
+        result = await self.session.execute(stmt)
+        return result.scalar_one_or_none() is not None
 
     async def revoke_by_user_id(
         self,
