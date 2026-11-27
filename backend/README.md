@@ -61,8 +61,16 @@ make integration-tests
 be ready, supplies `TEST_DATABASE_URL`, and removes the container after the run.
 See the [integration test README](tests/integration/api/README.md) for manual runs.
 
-Run `make e2e-tests` with the application and Mailpit already running. The suite
-reads `BASE_URL` and `BASE_MAIL_URL` from the environment.
+Run E2E tests against a running test deployment with Mailpit. For the local
+Compose stack, run from the repository root:
+
+```sh
+BASE_URL=http://auth.localhost make e2e-tests
+```
+
+The defaults are `http://localhost:8000` for `BASE_URL` and
+`http://localhost:8025` for `BASE_MAIL_URL`. Each test registers its own account.
+The access-token expiry test waits for the configured access-cookie lifetime.
 
 ## Architecture & Flows
 
