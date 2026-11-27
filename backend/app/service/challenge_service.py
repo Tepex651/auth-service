@@ -12,6 +12,7 @@ from app.exceptions.challenge import (
     ChallengeNotFound,
     ChallengeNotFoundOrConsumed,
     InvalidChallengeToken,
+    UnsupportedChallengeType,
 )
 from app.repository.challenge import ChallengeRepository
 from app.security.stateful_token import StatefulTokenCodec
@@ -61,7 +62,9 @@ class ChallengeService:
             self.logger.warning("Challenge not found or already consumed")
             raise ChallengeNotFoundOrConsumed()
 
-    async def get_challenge(self, challenge_token: str) -> Challenge:
+    async def get_challenge(
+        self, challenge_token: str, *, expected_type: ChallengeType | None = None
+    ) -> Challenge:
         self.logger.debug("Resolving challenge token")
 
         challenge, validator_ok = await self.token_codec.resolve(
@@ -85,5 +88,8 @@ class ChallengeService:
         if challenge.expires_at < datetime.now(UTC):
             self.logger.warning("Challenge expired")
             raise ChallengeExpired()
+
+        if expected_type is not None and challenge.challenge_type != expected_type:
+            raise UnsupportedChallengeType("Unsupported challenge type")
 
         return challenge

@@ -174,7 +174,9 @@ class AuthService:
         )
 
     async def reset_password(self, token: str, new_password: SecretStr) -> None:
-        challenge = await self.challenge_service.get_challenge(challenge_token=token)
+        challenge = await self.challenge_service.get_challenge(
+            challenge_token=token, expected_type=ChallengeType.PASSWORD_RESET
+        )
 
         await self.user_service.set_password(user_id=challenge.user_id, new_password=new_password)
         await self.token_service.revoke_all_tokens_for_user(user_id=challenge.user_id)
@@ -182,7 +184,9 @@ class AuthService:
         await self.challenge_service.finish_challenge(challenge_selector=challenge.selector)
 
     async def confirm_email(self, token: str) -> None:
-        challenge = await self.challenge_service.get_challenge(challenge_token=token)
+        challenge = await self.challenge_service.get_challenge(
+            challenge_token=token, expected_type=ChallengeType.EMAIL_VERIFICATION
+        )
 
         await self.user_service.confirm_email(user_id=challenge.user_id, email_confirmed=True)
 
