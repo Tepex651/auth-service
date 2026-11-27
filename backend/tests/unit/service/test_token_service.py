@@ -58,6 +58,7 @@ def test_verify_access_token_and_verify_expired(token_service: TokenService):
     with pytest.raises(TokenExpired):
         token_service.verify_access_token(token=token.value)
 
+
 async def test_issue_access_token_and_verify_mismatch(token_service: TokenService):
     token = token_service.issue_access_token(user_id=uuid4(), is_admin=False)
 

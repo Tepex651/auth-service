@@ -62,9 +62,7 @@ class ChallengeService:
             self.logger.warning("Challenge not found or already consumed")
             raise ChallengeNotFoundOrConsumed()
 
-    async def get_challenge(
-        self, challenge_token: str, *, expected_type: ChallengeType | None = None
-    ) -> Challenge:
+    async def get_challenge(self, challenge_token: str, *, expected_type: ChallengeType | None = None) -> Challenge:
         self.logger.debug("Resolving challenge token")
 
         challenge, validator_ok = await self.token_codec.resolve(

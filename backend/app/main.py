@@ -59,7 +59,9 @@ def _setup_middlewares(app: FastAPI, settings: Settings) -> None:
     app.add_middleware(RequestValidationMiddleware, max_body_size=1024 * 1024)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:5173",],
+        allow_origins=[
+            "http://localhost:5173",
+        ],
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

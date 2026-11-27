@@ -108,9 +108,7 @@ class AuthService:
         return await self._complete_refresh(user, refresh_token_id)
 
     async def register(self, username: str, password: SecretStr, email: EmailStr) -> User:
-        user = await self.user_service.create_user(
-            username=username, password=password, email=email
-        )
+        user = await self.user_service.create_user(username=username, password=password, email=email)
         token = await self.challenge_service.start_challenge(
             challenge_type=ChallengeType.EMAIL_VERIFICATION,
             user_id=user.id,
