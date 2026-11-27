@@ -162,7 +162,10 @@ class AuthService:
         return await self.token_service.issue_tokens(user_id=user.id, is_admin=user.is_admin)
 
     async def initiate_password_reset(self, email: str):
-        user = await self.user_service.get_user_by_email(email=email)
+        if not (user := await self.user_service.find_user_by_email(email=email)):
+            self.logger.warning("User not found for password reset", email=email)
+            return
+
         challenge_token = await self.challenge_service.start_challenge(
             challenge_type=ChallengeType.PASSWORD_RESET,
             user_id=user.id,
@@ -204,17 +207,14 @@ class AuthService:
             challenge_token=token,
         )
 
-    async def disable_mfa(self, user: User) -> MFAEnableRequired:
-        uri = await self.mfa_service.get_provisioning_uri(user_id=user.id, email=user.email)
+    async def disable_mfa(self, user: User) -> MFAVerificationRequired:
+        await self.mfa_service.require_enabled(user_id=user.id)
         token = await self.challenge_service.start_challenge(
             user_id=user.id,
             challenge_type=ChallengeType.MFA_DISABLE,
         )
 
-        return MFAEnableRequired(
-            uri=uri,
-            challenge_token=token,
-        )
+        return MFAVerificationRequired(challenge_token=token)
 
     async def verify_mfa_challenge(self, code: str, challenge_token: str) -> AuthTokens | None:
         challenge = await self.challenge_service.get_challenge(challenge_token=challenge_token)

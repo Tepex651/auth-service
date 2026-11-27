@@ -92,6 +92,9 @@ class UserService:
 
         return user
 
+    async def find_user_by_email(self, email: str) -> User | None:
+        return await self.user_repository.get_by_email(email=email)
+
     async def get_users(
         self,
         limit: int = 100,

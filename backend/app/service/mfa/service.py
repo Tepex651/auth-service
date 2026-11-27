@@ -59,3 +59,8 @@ class MFAService:
 
         secret = self.encryption.decrypt(user_mfa_secret.secret)
         return self.mfa_method.provisioning_uri(secret, email)
+
+    async def require_enabled(self, user_id: UUID) -> None:
+        user_mfa = await self.repository.get_by_user_id(user_id)
+        if user_mfa is None or not user_mfa.enabled:
+            raise MFANotFound()

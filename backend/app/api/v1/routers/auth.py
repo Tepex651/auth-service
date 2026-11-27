@@ -151,7 +151,7 @@ async def varify_mfa(
     return None
 
 
-@router.post("/mfa/disable", response_model=MFAEnableResponse)
+@router.post("/mfa/disable", response_model=MFARequiredResponse)
 async def disable_mfa(
     user: Annotated[User, Depends(get_current_user)],
     auth_service: Annotated[AuthService, Depends(get_auth_service)],
