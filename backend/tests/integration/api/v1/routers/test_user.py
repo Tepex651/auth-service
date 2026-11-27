@@ -5,6 +5,8 @@ from uuid import uuid4
 
 import pytest
 
+from app.service.user_service import UserService
+
 pytestmark = [pytest.mark.postgres, pytest.mark.asyncio(loop_scope="session")]
 
 ADMIN_OPERATIONS = [
@@ -12,6 +14,7 @@ ADMIN_OPERATIONS = [
     pytest.param("GET", "/api/v1/users/{target}", None, id="get"),
     pytest.param("PATCH", "/api/v1/users/{target}/role", {"role": "admin"}, id="role"),
     pytest.param("PATCH", "/api/v1/users/{target}/active", {"active": False}, id="active"),
+    pytest.param("GET", "/api/v1/permissions", None, id="permissions"),
 ]
 
 
@@ -33,11 +36,21 @@ ADMIN_OPERATIONS = [
     ],
 )
 async def test_administrative_access_matrix(
-    api_client, account_factory, access_token_factory, delete_account, method, path, body, state, status
+    api_client,
+    account_factory,
+    access_token_factory,
+    account_state,
+    delete_account,
+    mocker,
+    method,
+    path,
+    body,
+    state,
+    status,
 ):
     target = await account_factory()
     actor = await account_factory(
-        role="user" if state in {"user", "demoted"} else "admin",
+        role="user" if state == "user" else "admin",
         active=state != "disabled",
         email_confirmed=state != "unverified",
     )
@@ -55,8 +68,15 @@ async def test_administrative_access_matrix(
             options["sub"] = "not-a-uuid"
         token = "invalid-token" if state == "invalid" else access_token_factory(actor, **options)
         api_client.cookies.set("access_token", token)
+    if state == "demoted":
+        await account_state(actor, role="user")
+
+    assign_role = mocker.spy(UserService, "assign_role")
+    set_active = mocker.spy(UserService, "set_active")
     response = await api_client.request(method, path.format(target=target.id), json=body)
     assert response.status_code == status, response.text
+    assign_role.assert_not_called()
+    set_active.assert_not_called()
     # Check observable state as the target, without inspecting its database row.
     api_client.cookies.clear()
     api_client.cookies.set("access_token", access_token_factory(target))

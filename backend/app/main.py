@@ -5,6 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.exceptions import domain_exception_handler
 from app.api.v1.routers.auth import router as auth_router
 from app.api.v1.routers.me import router as me_router
+from app.api.v1.routers.permission import router as permission_router
 from app.api.v1.routers.user import router as user_router
 from app.bootstrap import bootstrap_app
 from app.containers.enums import LogLevel
@@ -40,6 +41,7 @@ def _setup_routers(app: FastAPI) -> None:
     api_router.include_router(auth_router)
     api_router.include_router(me_router)
     api_router.include_router(user_router)
+    api_router.include_router(permission_router)
 
     app.include_router(api_router)
 

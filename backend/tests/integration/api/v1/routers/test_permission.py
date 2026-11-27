@@ -26,3 +26,8 @@ async def test_admin_lists_permissions_with_pagination(
     assert len(response.json()["data"]) == 1
     assert response.json()["data"][0]["code"] == "users:read"
     assert response.json()["data"][0]["description"] == "Read users"
+
+    next_page = await api_client.get("/api/v1/permissions", params={"limit": 1, "offset": 1, "sort_by": "action"})
+    assert next_page.status_code == 200, next_page.text
+    assert next_page.json()["data"][0]["code"] == "users:write"
+    assert next_page.json()["data"][0]["description"] is None

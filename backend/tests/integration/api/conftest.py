@@ -313,7 +313,7 @@ def permission_factory(test_data, api_app):
         async with db.async_session_factory() as session:
             permissions = [
                 Permission(resource="users", action="read", description="Read users"),
-                Permission(resource="users", action="write", description="Write users"),
+                Permission(resource="users", action="write"),
             ]
             session.add_all(permissions)
             await session.commit()
