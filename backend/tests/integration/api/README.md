@@ -9,14 +9,16 @@ Tests mirror the application's API modules:
 | `app/api/v1/routers/user.py` | `tests/integration/api/v1/routers/test_user.py` |
 | `app/api/v1/routers/permission.py` | `tests/integration/api/v1/routers/test_permission.py` |
 
-From the repository root:
+Run the full backend integration suite from the repository root:
 
 ```sh
-docker compose -p auth-service-tests -f docker-compose.test.yml up -d --wait
-cd backend
-TEST_DATABASE_URL=postgresql://auth_test:auth_test@127.0.0.1:55432/auth_service_test \
-  .venv/bin/python -m pytest tests/integration/api -v
+make integration-tests
 ```
+
+The command starts PostgreSQL from `docker-compose.test.yml`, waits for it to
+accept TCP connections on `127.0.0.1:55432`, and sets `TEST_DATABASE_URL`.
+It stops the Compose project after the run, including on test failure.
+The same command runs in CI.
 
 ## Application and database
 
@@ -39,7 +41,7 @@ application engine's event loop.
 ## Test accounts and cleanup
 
 `user_payload_factory` generates usernames and emails containing a nanosecond
-timestamp and random suffix. It tracks usernames even if a request fails.
+timestamp and random suffix. It tracks email addresses even if a request fails.
 `account_factory` registers users through HTTP and, when requested, confirms
 their email using the token captured from the outgoing message.
 
@@ -75,9 +77,18 @@ The `/me` suite covers invalid sessions, current account state, password
 changes, refresh-session revocation, and cookie attributes. Cookie setting
 variants use the same app with a configuration flag restored after each test.
 
-Stop the isolated PostgreSQL server from the repository root:
+## Manual runs
+
+To run a subset of tests against a manually managed PostgreSQL container, run
+these commands from the repository root:
 
 ```sh
+docker compose -p auth-service-tests -f docker-compose.test.yml up -d --wait
+(
+  cd backend
+  TEST_DATABASE_URL=postgresql://auth_test:auth_test@127.0.0.1:55432/auth_service_test \
+    uv run pytest tests/integration/api -v
+)
 docker compose -p auth-service-tests -f docker-compose.test.yml down
 ```
 

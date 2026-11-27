@@ -61,13 +61,11 @@ async def test_registration_cannot_assign_privileges_from_request(api_client, em
     assert (await api_client.get(f"/api/v1/users/{profile.json()['id']}")).status_code == 403
 
 
-@pytest.mark.parametrize("duplicate_field", ["email", "username"])
 async def test_duplicate_registration_does_not_replace_original_account(
-    api_client, mailbox, email_token, registration_payload, user_payload_factory, duplicate_field
+    api_client, mailbox, email_token, registration_payload, user_payload_factory
 ):
     assert (await api_client.post(REGISTER_URL, json=registration_payload)).status_code == 202
-    payload = user_payload_factory(**{duplicate_field: registration_payload[duplicate_field]})
-    payload["password"] = "different-registration-password"
+    payload = user_payload_factory(email=registration_payload["email"], password="different-registration-password")
     response = await api_client.post(REGISTER_URL, json=payload)
     assert response.status_code == 409, response.text
     assert response.json()["error"] == "user_already_exists"
@@ -76,6 +74,33 @@ async def test_duplicate_registration_does_not_replace_original_account(
     token = email_token(registration_payload["email"], "Verify your email address")
     assert (await api_client.get("/api/v1/auth/confirm-email", params={"token": token})).status_code == 201
     assert (await api_client.post("/api/v1/auth/login", json=credentials(registration_payload))).status_code == 200
+
+
+async def test_accounts_with_same_username_can_register_and_log_in(
+    api_client, email_token, registration_payload, user_payload_factory
+):
+    second = user_payload_factory(username=registration_payload["username"], password="second-account-password")
+    for payload in (registration_payload, second):
+        registered = await api_client.post(REGISTER_URL, json=payload)
+        assert registered.status_code == 202, registered.text
+
+    user_ids = set()
+    for payload in (registration_payload, second):
+        token = email_token(payload["email"], "Verify your email address")
+        confirmed = await api_client.get("/api/v1/auth/confirm-email", params={"token": token})
+        assert confirmed.status_code == 201, confirmed.text
+
+        api_client.cookies.clear()
+        login = await api_client.post("/api/v1/auth/login", json=credentials(payload))
+        assert login.status_code == 200, login.text
+        profile = await api_client.get("/api/v1/users/me")
+        assert profile.status_code == 200, profile.text
+        user = profile.json()
+        assert user["email"] == payload["email"]
+        assert user["username"] == payload["username"]
+        user_ids.add(user["id"])
+
+    assert len(user_ids) == 2
 
 
 @pytest.mark.parametrize(

@@ -29,48 +29,36 @@ cd auth-service
 cp .env.example .env
 ```
 
-2. Install Dependencies (`uv` used as package manager)
-```sh
-# install uv
-pip install uv  # see https://docs.astral.sh/uv/getting-started/installation/
+2. Install backend dependencies with [uv](https://docs.astral.sh/uv/getting-started/installation/):
 
-uv sync
+```sh
+(cd backend && uv sync)
 ```
 
-3. Deploy and Run
+3. Start the development stack from the repository root:
 
 ```sh
-# setup db, mailhog and app
-docker compose up -d
-
-# db-migrate
-uv run alembic upgrade head
-
-# run tests
-uv run pytest tests/unit
-uv run pytest tests/integration
-uv run pytest tests/e2e
-
-# to see logs
-docker compose logs
-```
-<details>
-<summary> make </summary>
-
-```sh
-# setup db, mailhog and app
 make setup-local
-
-# db-migrate
-make migrate
-
-# run tests
-make e2e-tests
-
-# to see logs
 make logs
 ```
-</details>
+
+Compose runs database migrations before starting the backend.
+
+## Tests
+
+Run these commands from the repository root:
+
+```sh
+make unit-tests
+make integration-tests
+```
+
+`make integration-tests` starts an isolated PostgreSQL container, waits for it to
+be ready, supplies `TEST_DATABASE_URL`, and removes the container after the run.
+See the [integration test README](tests/integration/api/README.md) for manual runs.
+
+Run `make e2e-tests` with the application and Mailpit already running. The suite
+reads `BASE_URL` and `BASE_MAIL_URL` from the environment.
 
 ## Architecture & Flows
 

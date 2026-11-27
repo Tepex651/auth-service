@@ -44,7 +44,7 @@ class Account:
 
 @dataclass
 class TestData:
-    usernames: set[str] = field(default_factory=set)
+    emails: set[str] = field(default_factory=set)
     permission_ids: set[int] = field(default_factory=set)
 
 
@@ -151,7 +151,7 @@ async def test_data(api_app):
         # No DELETE endpoint exists. Cleanup is infrastructure, not a test
         # assertion, and only removes users/permissions registered by this test.
         async with db.async_session_factory() as session:
-            ids = list((await session.scalars(select(User.id).where(User.username.in_(data.usernames)))).all())
+            ids = list((await session.scalars(select(User.id).where(User.email.in_(data.emails)))).all())
             for model in (Challenge, Token, UserMFA):
                 await session.execute(delete(model).where(model.user_id.in_(ids)))
             await session.execute(delete(User).where(User.id.in_(ids)))
@@ -165,8 +165,9 @@ def user_payload_factory(test_data):
         name = f"it-{time_ns()}-{uuid4().hex[:6]}"
         payload = {"username": name, "email": f"{name}@example.com", "password": "test-account-password"}
         payload.update(overrides)
-        if isinstance(payload.get("username"), str):
-            test_data.usernames.add(payload["username"])
+        email = payload["email"]
+        if isinstance(email, str):
+            test_data.emails.add(email)
         return payload
 
     return make_payload

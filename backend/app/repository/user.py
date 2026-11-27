@@ -23,13 +23,9 @@ class UserRepository(BaseRepository[User]):
 
         return result.scalar_one_or_none()
 
-    async def get_by_username(self, username: str) -> User | None:
-        stmt = select(User).where(User.username == username)
-        result = await self.session.execute(stmt)
-
-        return result.scalar_one_or_none()
-
-    async def insert(self, username: str, hashed_password: str, email: str, role_id: int, active: bool = True) -> User | None:
+    async def insert(
+        self, username: str, hashed_password: str, email: str, role_id: int, active: bool = True
+    ) -> User | None:
         stmt = insert(User).values(
             username=username, hashed_password=hashed_password, email=email, role_id=role_id, active=active
         )

@@ -4,7 +4,6 @@ from uuid import UUID
 
 import structlog
 from pydantic import EmailStr, SecretStr
-from sqlalchemy.exc import IntegrityError
 
 from app.constants import Roles
 from app.db.models.user import User
@@ -67,16 +66,17 @@ class UserService:
 
         hashed_password = self.hasher.hash(password.get_secret_value())
 
-        try:
-            return await self.user_repository.insert(
-                username=username,
-                hashed_password=hashed_password,
-                email=email,
-                role_id=role.id,
-            )
-        except IntegrityError as e:
-            self.logger.warning("Username already exist", username=username, role_name=role.name)
-            raise UserAlreadyExists() from e
+        user = await self.user_repository.insert(
+            username=username,
+            hashed_password=hashed_password,
+            email=email,
+            role_id=role.id,
+        )
+        if user is None:
+            self.logger.warning("Email already registered", username=username, role_name=role.name)
+            raise UserAlreadyExists()
+
+        return user
 
     async def get_user(self, user_id: UUID) -> User:
         if not (user := await self.user_repository.get_by_id(user_id=user_id)):

@@ -7,9 +7,7 @@ PYTHON := $(RUN_CMD) python
 PYTEST := $(RUN_CMD) coverage run --parallel-mode -m pytest
 ALEMBIC := $(RUN_CMD) alembic
 
-ENV_FILE ?= .env
-COMPOSE_FILE ?= docker-compose.yml
-DC := docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE)
+.PHONY: migrate unit-tests integration-tests e2e-tests coverage run lint format clean help
 
 # ==============================
 # Colors
@@ -69,16 +67,6 @@ run:
 	@$(PYTHON) -m app.main
 
 # ==============================
-# Setup
-# ==============================
-
-wait-db:
-	$(call log_step,⏳ Waiting for DB)
-	@until pg_isready -h localhost -p 5432; do sleep 1; done
-
-setup-local: up wait-db migrate
-
-# ==============================
 # Lint
 # ==============================
 
@@ -110,7 +98,7 @@ clean:
 help:
 	@echo "\n$(BLUE)Available commands:$(NC)"
 	@echo "  make migrate         	- 🛠️ Migrations"
-	@echo "  make setup-local       - 🚀 Setup (up + migrate)"
+	@echo "  make run               - 🚀 Application"
 	@echo ""
 	@echo "  make unit-tests      	- 🧪 Unit"
 	@echo "  make integration-tests - 🔗 Integration"

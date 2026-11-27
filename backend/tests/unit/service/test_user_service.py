@@ -1,5 +1,4 @@
 from uuid import uuid4
-from sqlalchemy.exc import IntegrityError
 from pydantic import SecretStr
 import pytest
 from app.constants import Roles
@@ -178,7 +177,7 @@ async def test_create_user_raises_if_role_not_exists(
         )
 
 
-async def test_create_user_raises_if_creation_failed(
+async def test_create_user_raises_if_email_already_exists(
     user_service: UserService,
     user_repository,
     role_repository,
@@ -189,11 +188,7 @@ async def test_create_user_raises_if_creation_failed(
     )
 
     role_repository.get_by_name.return_value = role
-    user_repository.insert.side_effect = IntegrityError(
-        "duplicate key value violates unique constraint",
-        params=None,
-        orig=UserAlreadyExists(),
-    )
+    user_repository.insert.return_value = None
 
     with pytest.raises(UserAlreadyExists):
         await user_service.create_user(
