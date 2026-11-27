@@ -29,7 +29,7 @@ async function request(path, options = {}) {
     if (!response.ok) {
         const detail = data?.detail
 
-        let message = 'Something went wrong'
+        let message = typeof data?.message === 'string' ? data.message : 'Something went wrong'
 
         if (typeof detail === 'string') {
             message = detail
@@ -50,6 +50,17 @@ export async function login(email, password) {
             'Content-Type': 'application/json'
         },
         body: JSON.stringify({'email': email, 'password': password}),
+        credentials: 'include',
+    })
+}
+
+export async function verifyMfa(challengeToken, code) {
+    return request('/api/v1/auth/mfa/verify', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json'
+        },
+        body: JSON.stringify({ challenge_token: challengeToken, code }),
         credentials: 'include',
     })
 }
