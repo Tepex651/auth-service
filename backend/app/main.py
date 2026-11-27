@@ -3,12 +3,13 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.exceptions import domain_exception_handler
-from app.api.v1.routers.auth import router as auth_router
-from app.api.v1.routers.me import router as me_router
+from app.api.session_cookies import SessionCookies
+from app.api.v1.routers.auth import create_auth_router
+from app.api.v1.routers.me import create_me_router
 from app.api.v1.routers.permission import router as permission_router
 from app.api.v1.routers.user import router as user_router
 from app.bootstrap import bootstrap_app
-from app.containers.enums import LogLevel
+from app.containers.enums import Environment, LogLevel
 from app.db.session import init_db
 from app.exceptions.base import DomainException
 from app.middlewares.error_handling import ErrorHandlingMiddleware
@@ -22,7 +23,8 @@ def create_app(settings: Settings) -> FastAPI:
     app = FastAPI()
 
     _setup_core(app, settings)
-    _setup_routers(app)
+    session_cookies = SessionCookies(secure=settings.app.env == Environment.PROD)
+    _setup_routers(app, session_cookies)
     _setup_exception_handlers(app)
     _setup_middlewares(app, settings)
 
@@ -35,11 +37,11 @@ def _setup_core(app: FastAPI, settings: Settings) -> None:
     app.state.settings = settings
 
 
-def _setup_routers(app: FastAPI) -> None:
+def _setup_routers(app: FastAPI, session_cookies: SessionCookies) -> None:
     api_router = APIRouter(prefix="/api")
 
-    api_router.include_router(auth_router)
-    api_router.include_router(me_router)
+    api_router.include_router(create_auth_router(session_cookies))
+    api_router.include_router(create_me_router(session_cookies))
     api_router.include_router(user_router)
     api_router.include_router(permission_router)
 

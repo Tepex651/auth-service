@@ -75,7 +75,7 @@ All router tests, including `test_me.py`, use the shared `api_client` and real
 test database. There are no router-local FastAPI apps or mocked auth services.
 The `/me` suite covers invalid sessions, current account state, password
 changes, refresh-session revocation, and cookie attributes. Cookie setting
-variants use the same app with a configuration flag restored after each test.
+tests create the application with development or production cookie settings.
 
 ## Manual runs
 

@@ -144,14 +144,11 @@ async def test_wrong_password_preserves_credentials_and_session(api_client, acco
     await login_account(account)
 
 
-@pytest.mark.parametrize("environment", [Environment.TEST, Environment.PROD])
-async def test_password_change_cookie_attributes(
-    api_client, account_factory, login_account, test_settings, monkeypatch, environment
-):
+@pytest.mark.parametrize("api_app", [Environment.DEV, Environment.PROD], indirect=True)
+async def test_password_change_cookie_attributes(api_client, api_app, account_factory, login_account, test_settings):
+    secure = api_app.state.settings.app.env == Environment.PROD
     account = await account_factory()
     await login_account(account)
-    # Reuse the shared app and restore this configuration flag after the test.
-    monkeypatch.setattr(test_settings.app, "env", environment)
 
     response = await api_client.post(
         "/api/v1/users/me/password", json={"old_password": account.password, "new_password": "changed-password"}
@@ -173,5 +170,5 @@ async def test_password_change_cookie_attributes(
         assert cookie["path"] == "/"
         assert cookie["domain"] == ""
         assert int(cookie["max-age"]) == int(ttl.total_seconds())
-        assert bool(cookie["secure"]) == (environment == Environment.PROD)
+        assert bool(cookie["secure"]) is secure
     assert (await api_client.get("/api/v1/users/me")).status_code == 200

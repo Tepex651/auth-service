@@ -128,18 +128,22 @@ def test_settings(migrated_database):
 
 
 @pytest_asyncio.fixture(scope="session", loop_scope="session")
-async def api_app(test_settings):
+async def api_app(test_settings, request):
+    environment = getattr(request, "param", test_settings.app.env)
+    settings = test_settings.model_copy(update={"app": test_settings.app.model_copy(update={"env": environment})})
     # init_db itself creates the application's pool and session factory using
     # the temporary DB settings. No per-request DB dependency is overridden.
     with patch.object(db, "engine", None), patch.object(db, "async_session_factory", None):
-        with patch("app.settings.get_settings", return_value=test_settings):
+        with patch("app.settings.get_settings", return_value=settings):
             main = importlib.import_module("app.main")
-        app = main.app if main.app.state.settings is test_settings else main.create_app(test_settings)
+        app = main.create_app(settings) if db.engine is None else main.app
+        engine = db.engine
+        assert engine is not None
         try:
             yield app
         finally:
             app.dependency_overrides.clear()
-            await db.engine.dispose()
+            await engine.dispose()
 
 
 @pytest_asyncio.fixture(scope="function", loop_scope="session")

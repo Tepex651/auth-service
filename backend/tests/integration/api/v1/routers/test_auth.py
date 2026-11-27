@@ -5,6 +5,8 @@ from urllib.parse import parse_qs, urlsplit
 import pyotp
 import pytest
 
+from app.containers.enums import Environment
+
 pytestmark = [pytest.mark.postgres, pytest.mark.asyncio(loop_scope="session")]
 REGISTER_URL = "/api/v1/auth/register"
 
@@ -184,13 +186,20 @@ async def test_login_rejects_unavailable_account(api_client, account_factory, st
     assert (await api_client.get("/api/v1/users/me")).status_code == 401
 
 
-async def test_refresh_issues_working_session(api_client, account_factory, login_account):
+@pytest.mark.parametrize("api_app", [Environment.DEV, Environment.PROD], indirect=True)
+async def test_refresh_issues_working_session(api_client, api_app, account_factory, login_account):
+    secure = api_app.state.settings.app.env == Environment.PROD
     account = await account_factory()
     first = await login_account(account)
     refreshed = await api_client.post("/api/v1/auth/refresh")
     assert refreshed.status_code == 200
     assert refreshed.cookies.get("access_token")
     assert refreshed.cookies["refresh_token"] != first.cookies["refresh_token"]
+    for response in (first, refreshed):
+        assert {cookie.name: cookie.secure for cookie in response.cookies.jar} == {
+            "access_token": secure,
+            "refresh_token": secure,
+        }
     profile = await api_client.get("/api/v1/users/me")
     assert profile.status_code == 200
     assert profile.json()["id"] == str(account.id)
@@ -351,7 +360,9 @@ async def test_mfa_setup_requires_correct_code(api_client, account_factory, logi
     assert not login.headers.get_list("set-cookie")
 
 
-async def test_mfa_login_completes_with_session(api_client, mfa_account):
+@pytest.mark.parametrize("api_app", [Environment.DEV, Environment.PROD], indirect=True)
+async def test_mfa_login_completes_with_session(api_client, api_app, mfa_account):
+    secure = api_app.state.settings.app.env == Environment.PROD
     account, secret = mfa_account
     api_client.cookies.clear()
     started = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
@@ -364,6 +375,10 @@ async def test_mfa_login_completes_with_session(api_client, mfa_account):
     assert verified.status_code == 200
     assert verified.cookies.get("access_token")
     assert verified.cookies.get("refresh_token")
+    assert {cookie.name: cookie.secure for cookie in verified.cookies.jar} == {
+        "access_token": secure,
+        "refresh_token": secure,
+    }
     assert (await api_client.get("/api/v1/users/me")).status_code == 200
 
 
