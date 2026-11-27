@@ -44,6 +44,10 @@ make logs
 
 Compose runs database migrations before starting the backend.
 
+With a reachable PostgreSQL instance, `make migrate` applies migrations and
+`make run` starts the backend locally. Run both from the repository root.
+They load the root `.env` by default. Set `ENV_FILE` to use a different file.
+
 ## Tests
 
 Run these commands from the repository root:

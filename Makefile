@@ -30,6 +30,8 @@ logs:
 ps:
 	$(DC) ps
 
+run migrate: export UV_ENV_FILE := $(abspath $(ENV_FILE))
+
 $(BACKEND_TARGETS):
 	$(MAKE) -C backend $@
 
