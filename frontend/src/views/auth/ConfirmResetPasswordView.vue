@@ -1,6 +1,6 @@
 <script setup>
-    import { ref } from 'vue'
-    import { useRoute, useRouter } from 'vue-router'
+    import { computed, ref } from 'vue'
+    import { useRoute } from 'vue-router'
     import { confirmResetPassword } from '@/api/auth.js'
     import AuthLayout from '@/components/AuthLayout.vue'
 
@@ -22,7 +22,7 @@
         isLoading.value = true
 
         try {
-            const result = await confirmResetPassword(
+            await confirmResetPassword(
                 token.value,
                 newPassword.value,
                 confirmPassword.value

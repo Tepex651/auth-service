@@ -83,10 +83,11 @@ export async function initResetPassword(email) {
 export async function confirmResetPassword(token, newPassword, confirmPassword) {
     return request('/api/v1/auth/reset-password/confirm', {
         method: 'POST',
-        headers: {
-            'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({'token': token, 'new_password': newPassword, 'confirm_password': confirmPassword}),
+        body: new URLSearchParams({
+            token,
+            new_password: newPassword,
+            confirm_password: confirmPassword,
+        }),
         credentials: 'include',
     })
 }
