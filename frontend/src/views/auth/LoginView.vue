@@ -1,8 +1,10 @@
 <script setup>
     import { nextTick, ref } from 'vue'
+    import { useRouter } from 'vue-router'
     import { login, verifyMfa } from '@/api/auth.js'
     import AuthLayout from '@/components/AuthLayout.vue'
 
+    const router = useRouter()
     const email = ref('')
     const password = ref('')
     const challengeToken = ref(null)
@@ -10,7 +12,6 @@
     const codeInput = ref(null)
 
     const isLoading = ref(false)
-    const isSignedIn = ref(false)
     const errorMessage = ref('')
 
     async function handleSubmit() {
@@ -36,7 +37,7 @@
 
             challengeToken.value = null
             code.value = ''
-            isSignedIn.value = true
+            await router.replace('/me')
         } catch (error) {
             errorMessage.value = error.message
         } finally {
@@ -54,8 +55,7 @@
 <template>
   <AuthLayout>
     <header class="auth-header">
-      <h1 v-if="isSignedIn" role="status">Signed in</h1>
-      <template v-else-if="challengeToken">
+      <template v-if="challengeToken">
         <h1>Verify your sign-in</h1>
         <p>Enter the six-digit code from your authenticator app.</p>
       </template>
@@ -65,7 +65,7 @@
       </template>
     </header>
 
-    <form v-if="!isSignedIn" class="auth-form" @submit.prevent="handleSubmit">
+    <form class="auth-form" @submit.prevent="handleSubmit">
       <div v-if="challengeToken" class="form-field">
         <label for="mfa-code">Authenticator code</label>
         <input
@@ -117,7 +117,7 @@
       <p v-if="isLoading" role="status">Loading</p>
     </form>
 
-    <footer v-if="!challengeToken && !isSignedIn" class="auth-footer">
+    <footer v-if="!challengeToken" class="auth-footer">
       <RouterLink to="/reset-password">Forgot password?</RouterLink>
       <RouterLink to="/register">Create account</RouterLink>
     </footer>

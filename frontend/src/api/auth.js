@@ -37,7 +37,7 @@ async function request(path, options = {}) {
             message = detail.map(error => error.msg).join(', ')
         }
 
-        throw new Error(message)
+        throw Object.assign(new Error(message), { status: response.status })
     }
 
     return data
@@ -63,6 +63,10 @@ export async function verifyMfa(challengeToken, code) {
         body: JSON.stringify({ challenge_token: challengeToken, code }),
         credentials: 'include',
     })
+}
+
+export async function getMe(signal) {
+    return request('/api/v1/users/me', { credentials: 'include', signal })
 }
 
 export async function register(email, password, username) {
