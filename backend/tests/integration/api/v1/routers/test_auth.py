@@ -380,6 +380,23 @@ async def test_password_reset_token_cannot_confirm_email(api_client, account_fac
     ).status_code == 403
 
 
+@pytest.mark.parametrize("subject", ["Verify your email address", "Reset your password"])
+async def test_mfa_verify_rejects_challenge_type_before_checking_code(
+    api_client, account_factory, email_token, subject
+):
+    account = await account_factory(email_confirmed=False)
+    if subject == "Reset your password":
+        requested = await api_client.post("/api/v1/auth/reset-password", json={"email": account.email})
+        assert requested.status_code == 200
+
+    response = await api_client.post(
+        "/api/v1/auth/mfa/verify", json={"challenge_token": email_token(account.email, subject), "code": "000000"}
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "unsupported_challenge_type"
+
+
 @pytest.mark.parametrize("action", ["enable", "disable"])
 async def test_mfa_management_requires_session(api_client, action):
     assert (await api_client.post(f"/api/v1/auth/mfa/{action}")).status_code == 401

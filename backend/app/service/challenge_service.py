@@ -1,3 +1,4 @@
+from collections.abc import Set
 from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
@@ -65,7 +66,9 @@ class ChallengeService:
     async def consume_all_for_user(self, user_id: UUID) -> None:
         await self.repository.consume_all_for_user(user_id=user_id)
 
-    async def get_challenge(self, challenge_token: str, *, expected_type: ChallengeType | None = None) -> Challenge:
+    async def get_challenge(
+        self, challenge_token: str, *, expected_type: ChallengeType | Set[ChallengeType]
+    ) -> Challenge:
         self.logger.debug("Resolving challenge token")
 
         challenge, validator_ok = await self.token_codec.resolve(
@@ -90,7 +93,8 @@ class ChallengeService:
             self.logger.warning("Challenge expired")
             raise ChallengeExpired()
 
-        if expected_type is not None and challenge.challenge_type != expected_type:
+        allowed_types = {expected_type} if isinstance(expected_type, ChallengeType) else expected_type
+        if challenge.challenge_type not in allowed_types:
             raise UnsupportedChallengeType("Unsupported challenge type")
 
         return challenge

@@ -9,7 +9,7 @@ from app.containers.mfa import MFAEnableRequired, MFAVerificationRequired
 from app.db.models.challenge import Challenge
 from app.db.models.user import User
 from app.exceptions.auth import AccountDisabled
-from app.exceptions.challenge import InvalidChallengeToken, UnsupportedChallengeType
+from app.exceptions.challenge import InvalidChallengeToken
 from app.exceptions.mfa import InvalidMFACode
 from app.notification.email_notification import EmailNotification
 from app.service.challenge_service import ChallengeService
@@ -216,17 +216,14 @@ class AuthService:
         return MFAVerificationRequired(challenge_token=token)
 
     async def verify_mfa_challenge(self, code: str, challenge_token: str) -> AuthTokens | None:
-        challenge = await self.challenge_service.get_challenge(challenge_token=challenge_token)
+        challenge = await self.challenge_service.get_challenge(
+            challenge_token=challenge_token, expected_type=self._continue_fn_map.keys()
+        )
         self.logger.info("Start verify token", challenge_type=challenge.challenge_type)
 
         if not await self.mfa_service.verify(user_id=challenge.user_id, code=code):
             self.logger.warning("Invalid MFA code", user_id=challenge.user_id)
             raise InvalidMFACode()
 
-        resume_func = self._continue_fn_map.get(ChallengeType(challenge.challenge_type))
-
-        if not resume_func:
-            self.logger.error("Unsupported challenge type. Please implement logic for %s", challenge.challenge_type)
-            raise UnsupportedChallengeType("Unsupported challenge type")
-
+        resume_func = self._continue_fn_map[ChallengeType(challenge.challenge_type)]
         return await resume_func(challenge=challenge)
