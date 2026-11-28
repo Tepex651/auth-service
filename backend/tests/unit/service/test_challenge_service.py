@@ -7,7 +7,8 @@ import pytest
 from app.api.dependencies.service import get_challenge_service
 from app.containers.enums import ChallengeType
 from app.repository.challenge import ChallengeRepository
-from app.settings import TokenSettings
+from app.settings import Settings, TokenSettings
+from tests.settings import load_test_settings
 from tests.unit.conftest import TEST_BCRYPT_COST
 
 
@@ -25,9 +26,10 @@ async def test_challenge_uses_ttl_for_its_purpose(monkeypatch, mocker, challenge
     monkeypatch.setenv("EMAIL_VERIFICATION_TTL", "PT1H")
     monkeypatch.setenv("MFA_SETUP_TTL", "PT10M")
     monkeypatch.setenv("MFA_CHALLENGE_TTL", "PT90S")
-    settings = SimpleNamespace(
+    settings = mocker.Mock(
+        spec=Settings,
         app=SimpleNamespace(bcrypt_cost=TEST_BCRYPT_COST),
-        token=TokenSettings(_env_file=None, secret_key="test-only-secret-key-for-challenge-ttl"),
+        token=load_test_settings(TokenSettings, secret_key="test-only-secret-key-for-challenge-ttl"),
     )
     repository_insert = mocker.patch.object(ChallengeRepository, "insert")
     now = datetime.now(UTC)

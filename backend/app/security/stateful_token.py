@@ -1,6 +1,5 @@
 import secrets
-from collections.abc import Callable
-from typing import Any
+from collections.abc import Awaitable, Callable
 
 from app.exceptions.token import TokenFormatInvalid
 
@@ -34,12 +33,12 @@ class StatefulTokenCodec:
     def verify_validator(self, validator: str, hashed: str) -> bool:
         return self.hasher.verify(validator, hashed)
 
-    async def resolve(
+    async def resolve[Record](
         self,
         raw_token: str,
-        fetch_by_selector: Callable[[str], Any | None],
-        get_hash_from_record: Callable[[Any], str],
-    ) -> tuple[Any, bool]:
+        fetch_by_selector: Callable[[str], Awaitable[Record | None]],
+        get_hash_from_record: Callable[[Record], str],
+    ) -> tuple[Record | None, bool]:
         """Timing-safe token resolution.
 
         Always runs bcrypt compare — even if the record is not found — to prevent

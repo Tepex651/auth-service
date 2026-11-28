@@ -32,6 +32,7 @@ from app.db.models.user import User
 from app.db.models.user_mfa import UserMFA
 from app.notification.email_notification import EmailNotification
 from app.settings import AppSettings, DB_Settings, RedisSettings, Settings, SMTP_Settings, TokenSettings
+from tests.settings import load_test_settings
 
 
 @dataclass(frozen=True)
@@ -102,10 +103,10 @@ def migrated_database():
 @pytest.fixture(scope="session")
 def test_settings(migrated_database):
     url = migrated_database
-    return Settings(
-        _env_file=None,
-        app=AppSettings(
-            _env_file=None,
+    return load_test_settings(
+        Settings,
+        app=load_test_settings(
+            AppSettings,
             env=Environment.TEST,
             app_host="127.0.0.1",
             app_port="8000",
@@ -113,17 +114,17 @@ def test_settings(migrated_database):
             bcrypt_cost=4,
             log_level=LogLevel.WARNING,
         ),
-        db=DB_Settings(
-            _env_file=None,
+        db=load_test_settings(
+            DB_Settings,
             host=url.host or "localhost",
             port=url.port or 5432,
             user=url.username or "",
             password=url.password or "",
             name=url.database,
         ),
-        token=TokenSettings(_env_file=None, secret_key="test-only-signing-key-for-database-integration"),
-        smtp=SMTP_Settings(_env_file=None, token="test-only", host="localhost", port=1025, web_port=8025),
-        redis=RedisSettings(_env_file=None, host="localhost", port=6379),
+        token=load_test_settings(TokenSettings, secret_key="test-only-signing-key-for-database-integration"),
+        smtp=load_test_settings(SMTP_Settings, token="test-only", host="localhost", port=1025, web_port=8025),
+        redis=load_test_settings(RedisSettings, host="localhost", port=6379),
     )
 
 
@@ -146,15 +147,20 @@ async def api_app(test_settings, request):
             await engine.dispose()
 
 
+@pytest.fixture(scope="session")
+def session_factory(api_app):
+    return db.get_session_factory()
+
+
 @pytest_asyncio.fixture(scope="function", loop_scope="session")
-async def test_data(api_app):
+async def test_data(session_factory):
     data = TestData()
     try:
         yield data
     finally:
         # No DELETE endpoint exists. Cleanup is infrastructure, not a test
         # assertion, and only removes users/permissions registered by this test.
-        async with db.async_session_factory() as session:
+        async with session_factory() as session:
             ids = list((await session.scalars(select(User.id).where(User.email.in_(data.emails)))).all())
             for model in (Challenge, Token, UserMFA):
                 await session.execute(delete(model).where(model.user_id.in_(ids)))
@@ -215,11 +221,11 @@ def email_token(mailbox):
 
 
 @pytest.fixture
-def account_state(api_app):
+def account_state(session_factory):
     async def change(account, *, role=None, **values):
         # Fixture-only arrangement for states without a public API (for example
         # unconfirmed email). Assertions in test bodies always use HTTP.
-        async with db.async_session_factory() as session:
+        async with session_factory() as session:
             if role is not None:
                 values["role_id"] = (await session.scalars(select(Role.id).where(Role.name == role))).one()
             await session.execute(update(User).where(User.id == account.id).values(**values))
@@ -229,18 +235,18 @@ def account_state(api_app):
 
 
 @pytest.fixture
-def mfa_factor_state(api_app):
+def mfa_factor_state(session_factory):
     async def change(account, **values):
-        async with db.async_session_factory.begin() as session:
+        async with session_factory.begin() as session:
             await session.execute(update(UserMFA).where(UserMFA.user_id == account.id).values(**values))
 
     return change
 
 
 @pytest.fixture
-def issue_challenge(api_app):
+def issue_challenge(api_app, session_factory):
     async def issue(account, challenge_type, *, payload=None):
-        async with db.async_session_factory.begin() as session:
+        async with session_factory.begin() as session:
             service = get_challenge_service(api_app.state.settings, session)
             return await service.start_challenge(challenge_type, account.id, payload=payload)
 
@@ -248,7 +254,7 @@ def issue_challenge(api_app):
 
 
 @pytest.fixture
-def account_factory(api_client, user_payload_factory, email_token, account_state):
+def account_factory(api_client, user_payload_factory, email_token, account_state, session_factory):
     async def create_account(*, role="user", active=True, email_confirmed=True):
         payload = user_payload_factory()
         registered = await api_client.post("/api/v1/auth/register", json=payload)
@@ -259,7 +265,7 @@ def account_factory(api_client, user_payload_factory, email_token, account_state
             assert confirmed.status_code == 201, confirmed.text
         # Registration doesn't expose the ID and unconfirmed accounts cannot
         # log in. This lookup belongs only to fixture setup, not assertions.
-        async with db.async_session_factory() as session:
+        async with session_factory() as session:
             user_id = (await session.scalars(select(User.id).where(User.email == payload["email"]))).one()
         account = Account(
             id=user_id, email=payload["email"], username=payload["username"], password=payload["password"]
@@ -308,11 +314,11 @@ def login_account(api_client):
 
 
 @pytest.fixture
-def expire_token(api_app):
+def expire_token(session_factory):
     async def expire(raw_token, *, challenge=False, revoked=False):
         model = Challenge if challenge else Token
         values = {"revoked": True} if revoked else {"expires_at": datetime.now(UTC) - timedelta(minutes=1)}
-        async with db.async_session_factory() as session:
+        async with session_factory() as session:
             await session.execute(update(model).where(model.selector == raw_token.split(".")[0]).values(**values))
             await session.commit()
 
@@ -320,9 +326,9 @@ def expire_token(api_app):
 
 
 @pytest.fixture
-def delete_account(api_app):
+def delete_account(session_factory):
     async def remove(account):
-        async with db.async_session_factory() as session:
+        async with session_factory() as session:
             for model in (Challenge, Token, UserMFA):
                 await session.execute(delete(model).where(model.user_id == account.id))
             await session.execute(delete(User).where(User.id == account.id))
@@ -332,9 +338,9 @@ def delete_account(api_app):
 
 
 @pytest.fixture
-def permission_factory(test_data, api_app):
+def permission_factory(test_data, session_factory):
     async def create_permissions():
-        async with db.async_session_factory() as session:
+        async with session_factory() as session:
             permissions = [
                 Permission(resource="users", action="read", description="Read users"),
                 Permission(resource="users", action="write"),

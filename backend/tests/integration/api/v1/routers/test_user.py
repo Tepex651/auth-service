@@ -57,7 +57,7 @@ async def test_administrative_access_matrix(
     if state == "deleted":
         await delete_account(actor)
     if state != "missing":
-        options = {"is_admin": state != "user"}
+        options: dict[str, bool | str | timedelta | None] = {"is_admin": state != "user"}
         if state == "wrong-signature":
             options["signing_key"] = "different-signing-key-for-admin-tests"
         elif state == "expired":

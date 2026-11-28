@@ -65,7 +65,8 @@ async def test_me_rejects_invalid_sessions(
         await account_state(account, active=False)
     elif state == "unverified":
         await account_state(account, email_confirmed=False)
-    body = {"old_password": account.password, "new_password": "blocked-new-password"} if method == "POST" else None
+    new_password = "blocked-new-password"
+    body = {"old_password": account.password, "new_password": new_password} if method == "POST" else None
 
     response = await api_client.request(method, path, json=body)
 
@@ -81,9 +82,7 @@ async def test_me_rejects_invalid_sessions(
         elif state == "unverified":
             await account_state(account, email_confirmed=True)
         api_client.cookies.clear()
-        rejected = await api_client.post(
-            "/api/v1/auth/login", json={"email": account.email, "password": body["new_password"]}
-        )
+        rejected = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": new_password})
         assert rejected.status_code == 401
         accepted = await api_client.post(
             "/api/v1/auth/login", json={"email": account.email, "password": account.password}

@@ -23,7 +23,7 @@ async def get_users(
         sort_by=query.sort_by,
         sort_order=query.sort_order,
     )
-    return UserListResponse(data=users, count=count)
+    return UserListResponse(data=[UserResponse.model_validate(user) for user in users], count=count)
 
 
 @router.get("/{user_id}", response_model=UserResponse)

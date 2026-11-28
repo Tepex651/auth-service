@@ -1,11 +1,11 @@
 from collections.abc import AsyncGenerator
 
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
 
 from app.settings import DB_Settings
 
-engine = None
-async_session_factory = None
+engine: AsyncEngine | None = None
+async_session_factory: async_sessionmaker[AsyncSession] | None = None
 
 
 def init_db(db_settings: DB_Settings):
@@ -36,11 +36,15 @@ def init_db(db_settings: DB_Settings):
     )
 
 
-async def get_db_session() -> AsyncGenerator[AsyncSession]:
+def get_session_factory() -> async_sessionmaker[AsyncSession]:
     if async_session_factory is None:
         raise RuntimeError("Database not initialized. Run init_db() first.")
+    return async_session_factory
 
-    async with async_session_factory() as session:
+
+async def get_db_session() -> AsyncGenerator[AsyncSession]:
+    session_factory = get_session_factory()
+    async with session_factory() as session:
         try:
             yield session
             await session.commit()
