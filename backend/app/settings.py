@@ -104,6 +104,7 @@ class TokenSettings(SettingsBase):
     refresh_ttl: timedelta = timedelta(days=7)
     access_ttl: timedelta = timedelta(seconds=30)
     reset_ttl: timedelta = timedelta(minutes=10)
+    email_verification_ttl: timedelta = timedelta(days=1)
     mfa_setup_ttl: timedelta = timedelta(seconds=300)
     mfa_challenge_ttl: timedelta = timedelta(seconds=120)
 

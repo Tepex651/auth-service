@@ -38,6 +38,7 @@ def build_startup_config(settings: Settings) -> dict:
             "access": int(settings.token.access_ttl.total_seconds()),
             "refresh": int(settings.token.refresh_ttl.total_seconds()),
             "reset": int(settings.token.reset_ttl.total_seconds()),
+            "email_verification": int(settings.token.email_verification_ttl.total_seconds()),
             "mfa_setup": int(settings.token.mfa_setup_ttl.total_seconds()),
             "mfa_challenge": int(settings.token.mfa_challenge_ttl.total_seconds()),
         },

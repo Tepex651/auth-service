@@ -1,11 +1,13 @@
 """HTTP scenarios for app.api.v1.routers.auth, backed by a real test database."""
 
+from asyncio import gather
 from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 import pyotp
 import pytest
 
-from app.containers.enums import Environment
+from app.containers.enums import ChallengeType, Environment
 
 pytestmark = [pytest.mark.postgres, pytest.mark.asyncio(loop_scope="session")]
 REGISTER_URL = "/api/v1/auth/register"
@@ -380,6 +382,24 @@ async def test_password_reset_token_cannot_confirm_email(api_client, account_fac
     ).status_code == 403
 
 
+@pytest.mark.parametrize(
+    "challenge_type", [ChallengeType.LOGIN, ChallengeType.REFRESH, ChallengeType.MFA_ENABLE, ChallengeType.MFA_DISABLE]
+)
+async def test_email_operations_reject_mfa_challenges(api_client, account_factory, issue_challenge, challenge_type):
+    account = await account_factory(email_confirmed=False)
+    token = await issue_challenge(account, challenge_type)
+
+    confirm = await api_client.get("/api/v1/auth/confirm-email", params={"token": token})
+    reset = await api_client.post(
+        "/api/v1/auth/reset-password/confirm",
+        data={"token": token, "new_password": "new-password", "confirm_password": "new-password"},
+    )
+
+    for response in (confirm, reset):
+        assert response.status_code == 400
+        assert response.json()["error"] == "unsupported_challenge_type"
+
+
 @pytest.mark.parametrize("subject", ["Verify your email address", "Reset your password"])
 async def test_mfa_verify_rejects_challenge_type_before_checking_code(
     api_client, account_factory, email_token, subject
@@ -448,6 +468,46 @@ async def test_mfa_login_completes_with_session(api_client, api_app, mfa_account
         "refresh_token": secure,
     }
     assert (await api_client.get("/api/v1/users/me")).status_code == 200
+
+
+async def test_mfa_login_challenge_completes_only_once(api_client, mfa_account):
+    account, secret = mfa_account
+    api_client.cookies.clear()
+    started = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+    assert started.status_code == 200
+    body = {"challenge_token": started.json()["challenge_token"], "code": pyotp.TOTP(secret).now()}
+
+    responses = await gather(*(api_client.post("/api/v1/auth/mfa/verify", json=body) for _ in range(2)))
+
+    successful = [response for response in responses if response.status_code == 200]
+    assert len(successful) == 1
+    assert successful[0].cookies.get("refresh_token")
+    rejected = next(response for response in responses if response.status_code != 200)
+    assert (rejected.status_code, rejected.json()["error"]) in {
+        (400, "challenge_already_consumed"),
+        (404, "challenge_not_found_or_consumed"),
+    }
+    assert not rejected.headers.get_list("set-cookie")
+    replay = await api_client.post("/api/v1/auth/mfa/verify", json=body)
+    assert replay.status_code == 400
+    assert replay.json()["error"] == "challenge_already_consumed"
+
+
+async def test_mfa_login_challenge_rejects_a_newly_blocked_account(api_client, mfa_account, account_state):
+    account, secret = mfa_account
+    api_client.cookies.clear()
+    started = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+    assert started.status_code == 200
+
+    await account_state(account, active=False)
+    response = await api_client.post(
+        "/api/v1/auth/mfa/verify",
+        json={"challenge_token": started.json()["challenge_token"], "code": pyotp.TOTP(secret).now()},
+    )
+
+    assert response.status_code == 403
+    assert response.json()["error"] == "account_disabled"
+    assert not response.headers.get_list("set-cookie")
 
 
 async def test_mfa_refresh_requires_verification_before_issuing_session(api_client, mfa_account):
@@ -531,3 +591,36 @@ async def test_mfa_disable_requires_code_and_allows_password_login(api_client, m
     logged_in = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
     assert logged_in.cookies.get("access_token")
     assert (await api_client.get("/api/v1/users/me")).status_code == 200
+
+
+@pytest.mark.parametrize("factor_state", ["replaced", "unconfirmed"])
+async def test_mfa_disable_requires_the_original_enabled_factor(
+    api_client, mfa_account, mfa_factor_state, factor_state
+):
+    account, secret = mfa_account
+    requested = await api_client.post("/api/v1/auth/mfa/disable")
+    assert requested.status_code == 200
+    if factor_state == "replaced":
+        await mfa_factor_state(account, id=uuid4())
+    else:
+        await mfa_factor_state(account, enabled=False)
+
+    response = await api_client.post(
+        "/api/v1/auth/mfa/verify",
+        json={"challenge_token": requested.json()["challenge_token"], "code": pyotp.TOTP(secret).now()},
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_mfa_code"
+
+
+async def test_mfa_disable_rejects_a_legacy_unbound_challenge(api_client, mfa_account, issue_challenge):
+    account, secret = mfa_account
+    token = await issue_challenge(account, ChallengeType.MFA_DISABLE)
+
+    response = await api_client.post(
+        "/api/v1/auth/mfa/verify", json={"challenge_token": token, "code": pyotp.TOTP(secret).now()}
+    )
+
+    assert response.status_code == 400
+    assert response.json()["error"] == "invalid_challenge_token"

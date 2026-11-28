@@ -207,10 +207,11 @@ class AuthService:
         )
 
     async def disable_mfa(self, user: User) -> MFAVerificationRequired:
-        await self.mfa_service.require_enabled(user_id=user.id)
+        factor_id = await self.mfa_service.get_enabled_factor_id(user_id=user.id)
         token = await self.challenge_service.start_challenge(
             user_id=user.id,
             challenge_type=ChallengeType.MFA_DISABLE,
+            payload={"factor_id": str(factor_id)},
         )
 
         return MFAVerificationRequired(challenge_token=token)
@@ -221,9 +222,16 @@ class AuthService:
         )
         self.logger.info("Start verify token", challenge_type=challenge.challenge_type)
 
-        if not await self.mfa_service.verify(user_id=challenge.user_id, code=code):
+        challenge_type = ChallengeType(challenge.challenge_type)
+        factor_id = None
+        if challenge_type == ChallengeType.MFA_DISABLE:
+            factor_id = (challenge.payload or {}).get("factor_id")
+            if not isinstance(factor_id, str):
+                raise InvalidChallengeToken()
+
+        if not await self.mfa_service.verify(user_id=challenge.user_id, code=code, enabled_factor_id=factor_id):
             self.logger.warning("Invalid MFA code", user_id=challenge.user_id)
             raise InvalidMFACode()
 
-        resume_func = self._continue_fn_map[ChallengeType(challenge.challenge_type)]
+        resume_func = self._continue_fn_map[challenge_type]
         return await resume_func(challenge=challenge)

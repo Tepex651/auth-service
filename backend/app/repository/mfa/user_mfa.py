@@ -10,8 +10,10 @@ from app.repository.base import BaseRepository
 class UserMFARepository(BaseRepository[UserMFA]):
     model = UserMFA
 
-    async def get_by_user_id(self, user_id: UUID) -> UserMFA | None:
+    async def get_by_user_id(self, user_id: UUID, *, for_update: bool = False) -> UserMFA | None:
         stmt = select(UserMFA).where(UserMFA.user_id == user_id)
+        if for_update:
+            stmt = stmt.with_for_update()
 
         result = await self.session.execute(stmt)
 

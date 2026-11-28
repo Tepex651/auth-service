@@ -46,11 +46,15 @@ class MFAService:
     async def remove(self, user_id: UUID) -> None:
         await self.repository.delete_by_user_id(user_id=user_id)
 
-    async def verify(self, user_id: UUID, code: str) -> bool:
-        if not (user_mfa_secret := await self.repository.get_by_user_id(user_id)):
+    async def verify(self, user_id: UUID, code: str, *, enabled_factor_id: str | None = None) -> bool:
+        # Keep a bound factor locked until the disable transaction removes it.
+        factor = await self.repository.get_by_user_id(user_id, for_update=enabled_factor_id is not None)
+        if factor is None:
+            return False
+        if enabled_factor_id is not None and (not factor.enabled or str(factor.id) != enabled_factor_id):
             return False
 
-        secret = self.encryption.decrypt(user_mfa_secret.secret)
+        secret = self.encryption.decrypt(factor.secret)
         return self.mfa_method.verify(secret, code)
 
     async def get_provisioning_uri(self, user_id: UUID, email: EmailStr) -> str:
@@ -60,7 +64,8 @@ class MFAService:
         secret = self.encryption.decrypt(user_mfa_secret.secret)
         return self.mfa_method.provisioning_uri(secret, email)
 
-    async def require_enabled(self, user_id: UUID) -> None:
+    async def get_enabled_factor_id(self, user_id: UUID) -> UUID:
         user_mfa = await self.repository.get_by_user_id(user_id)
         if user_mfa is None or not user_mfa.enabled:
             raise MFANotFound()
+        return user_mfa.id

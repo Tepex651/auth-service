@@ -20,7 +20,7 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy import create_engine, delete, select, update
 from sqlalchemy.engine import make_url
 
-from app.api.dependencies.service import get_email_notification
+from app.api.dependencies.service import get_challenge_service, get_email_notification
 from app.clients.smtp_client import SMTPClient
 from app.containers.enums import Environment, LogLevel
 from app.db import session as db
@@ -226,6 +226,25 @@ def account_state(api_app):
             await session.commit()
 
     return change
+
+
+@pytest.fixture
+def mfa_factor_state(api_app):
+    async def change(account, **values):
+        async with db.async_session_factory.begin() as session:
+            await session.execute(update(UserMFA).where(UserMFA.user_id == account.id).values(**values))
+
+    return change
+
+
+@pytest.fixture
+def issue_challenge(api_app):
+    async def issue(account, challenge_type, *, payload=None):
+        async with db.async_session_factory.begin() as session:
+            service = get_challenge_service(api_app.state.settings, session)
+            return await service.start_challenge(challenge_type, account.id, payload=payload)
+
+    return issue
 
 
 @pytest.fixture

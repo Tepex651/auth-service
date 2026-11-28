@@ -95,9 +95,9 @@ def get_challenge_service(settings: SettingsDep, db_session: DBSessionDep) -> Ch
             ChallengeType.PASSWORD_RESET: settings.token.reset_ttl,
             ChallengeType.LOGIN: settings.token.mfa_challenge_ttl,
             ChallengeType.REFRESH: settings.token.mfa_challenge_ttl,
-            ChallengeType.MFA_ENABLE: settings.token.mfa_challenge_ttl,
+            ChallengeType.MFA_ENABLE: settings.token.mfa_setup_ttl,
             ChallengeType.MFA_DISABLE: settings.token.mfa_challenge_ttl,
-            ChallengeType.EMAIL_VERIFICATION: settings.token.mfa_challenge_ttl,
+            ChallengeType.EMAIL_VERIFICATION: settings.token.email_verification_ttl,
         },
     )
 
