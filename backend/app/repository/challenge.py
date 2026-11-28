@@ -66,3 +66,11 @@ class ChallengeRepository(BaseRepository[Challenge]):
         result = await self.session.execute(stmt)
 
         return result.scalar_one_or_none() is not None
+
+    async def consume_all_for_user(self, user_id: UUID) -> None:
+        stmt = (
+            update(Challenge)
+            .where(Challenge.user_id == user_id, Challenge.consumed_at.is_(None))
+            .values(consumed_at=func.now())
+        )
+        await self.session.execute(stmt)

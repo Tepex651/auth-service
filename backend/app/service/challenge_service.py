@@ -62,6 +62,9 @@ class ChallengeService:
             self.logger.warning("Challenge not found or already consumed")
             raise ChallengeNotFoundOrConsumed()
 
+    async def consume_all_for_user(self, user_id: UUID) -> None:
+        await self.repository.consume_all_for_user(user_id=user_id)
+
     async def get_challenge(self, challenge_token: str, *, expected_type: ChallengeType | None = None) -> Challenge:
         self.logger.debug("Resolving challenge token")
 

@@ -285,6 +285,57 @@ async def test_password_reset_unknown_email_has_same_public_response(api_client,
     assert len([message for message in mailbox.messages if message["Subject"] == "Reset your password"]) == 1
 
 
+@pytest.mark.parametrize("operation", ["change", "reset"])
+async def test_password_update_consumes_pending_challenges(
+    api_client, mfa_account, account_factory, email_token, operation
+):
+    account, secret = mfa_account
+    other = await account_factory()
+
+    async def request_reset(user):
+        response = await api_client.post("/api/v1/auth/reset-password", json={"email": user.email})
+        assert response.status_code == 200, response.text
+        return email_token(user.email, "Reset your password")
+
+    new_password = "replacement-password"
+
+    async def confirm_reset(token):
+        return await api_client.post(
+            "/api/v1/auth/reset-password/confirm",
+            data={"token": token, "new_password": new_password, "confirm_password": new_password},
+        )
+
+    old_reset_token = await request_reset(account)
+    other_reset_token = await request_reset(other)
+    pending_login = await api_client.post(
+        "/api/v1/auth/login", json={"email": account.email, "password": account.password}
+    )
+    pending_refresh = await api_client.post("/api/v1/auth/refresh")
+    pending_disable = await api_client.post("/api/v1/auth/mfa/disable")
+    assert pending_login.status_code == pending_refresh.status_code == pending_disable.status_code == 200
+
+    if operation == "change":
+        updated = await api_client.post(
+            "/api/v1/users/me/password", json={"old_password": account.password, "new_password": new_password}
+        )
+    else:
+        updated = await confirm_reset(await request_reset(account))
+    assert updated.status_code == 200, updated.text
+
+    rejected_reset = await confirm_reset(old_reset_token)
+    assert rejected_reset.status_code == 400
+    assert rejected_reset.json()["error"] == "challenge_already_consumed"
+    for pending in (pending_login, pending_refresh, pending_disable):
+        rejected = await api_client.post(
+            "/api/v1/auth/mfa/verify",
+            json={"challenge_token": pending.json()["challenge_token"], "code": pyotp.TOTP(secret).now()},
+        )
+        assert rejected.status_code == 400
+        assert rejected.json()["error"] == "challenge_already_consumed"
+
+    assert (await confirm_reset(other_reset_token)).status_code == 200
+
+
 @pytest.mark.parametrize("case", ["mismatch", "expired"])
 async def test_reset_rejection_preserves_old_credentials(api_client, account_factory, email_token, expire_token, case):
     account = await account_factory()
