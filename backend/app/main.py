@@ -1,7 +1,8 @@
 import uvicorn
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.browser_security import BrowserSecurity
 from app.api.exceptions import domain_exception_handler
 from app.api.session_cookies import SessionCookies
 from app.api.v1.routers.auth import create_auth_router
@@ -23,8 +24,9 @@ def create_app(settings: Settings) -> FastAPI:
     app = FastAPI()
 
     _setup_core(app, settings)
-    session_cookies = SessionCookies(secure=settings.app.env == Environment.PROD)
-    _setup_routers(app, session_cookies)
+    secure = settings.app.env == Environment.PROD
+    browser_security = BrowserSecurity(frozenset(settings.app.allowed_browser_origins), secure=secure)
+    _setup_routers(app, SessionCookies(secure=secure), browser_security)
     _setup_exception_handlers(app)
     _setup_middlewares(app, settings)
 
@@ -37,8 +39,9 @@ def _setup_core(app: FastAPI, settings: Settings) -> None:
     app.state.settings = settings
 
 
-def _setup_routers(app: FastAPI, session_cookies: SessionCookies) -> None:
-    api_router = APIRouter(prefix="/api")
+def _setup_routers(app: FastAPI, session_cookies: SessionCookies, browser_security: BrowserSecurity) -> None:
+    api_router = APIRouter(prefix="/api", dependencies=[Depends(browser_security.protect)])
+    api_router.get("/v1/auth/csrf", tags=["authentication"])(browser_security.issue_token)
 
     api_router.include_router(create_auth_router(session_cookies))
     api_router.include_router(create_me_router(session_cookies))
@@ -59,9 +62,7 @@ def _setup_middlewares(app: FastAPI, settings: Settings) -> None:
     app.add_middleware(RequestValidationMiddleware, max_body_size=1024 * 1024)
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=[
-            "http://localhost:5173",
-        ],
+        allow_origins=settings.app.allowed_browser_origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

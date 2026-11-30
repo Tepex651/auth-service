@@ -25,6 +25,10 @@ class InvalidRefreshToken(AuthException):
     message = "Refresh token is invalid or revoked"
 
 
+class RefreshTokenReuseDetected(InvalidRefreshToken):
+    """The transaction contains a family revocation that must be committed."""
+
+
 class RefreshTokenExpired(AuthException):
     error_type = "refresh_token_expired"
     http_status = http_status.HTTP_401_UNAUTHORIZED
@@ -35,3 +39,15 @@ class InvalidSession(AuthException):
     error_type = "invalid_session"
     http_status = http_status.HTTP_401_UNAUTHORIZED
     message = "Invalid authentication credentials"
+
+
+class UntrustedOrigin(AuthException):
+    error_type = "untrusted_origin"
+    http_status = http_status.HTTP_403_FORBIDDEN
+    message = "Request origin is not allowed"
+
+
+class InvalidCSRFToken(AuthException):
+    error_type = "invalid_csrf_token"
+    http_status = http_status.HTTP_403_FORBIDDEN
+    message = "CSRF token is missing or invalid"

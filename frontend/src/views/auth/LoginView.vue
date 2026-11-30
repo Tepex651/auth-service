@@ -1,18 +1,20 @@
 <script setup>
-    import { nextTick, ref } from 'vue'
+    import { nextTick, onMounted, ref } from 'vue'
     import { useRouter } from 'vue-router'
-    import { login, verifyMfa } from '@/api/auth.js'
+    import { login, takeRefreshChallenge, verifyMfa } from '@/api/auth.js'
     import AuthLayout from '@/components/AuthLayout.vue'
 
     const router = useRouter()
     const email = ref('')
     const password = ref('')
-    const challengeToken = ref(null)
+    const challengeToken = ref(takeRefreshChallenge() ?? null)
     const code = ref('')
     const codeInput = ref(null)
 
     const isLoading = ref(false)
     const errorMessage = ref('')
+
+    onMounted(() => codeInput.value?.focus())
 
     async function handleSubmit() {
         if (isLoading.value) return
@@ -39,6 +41,9 @@
             code.value = ''
             await router.replace('/me')
         } catch (error) {
+            if (challengeToken.value && (error.status === 401 || error.code === 'account_disabled')) {
+                backToSignIn()
+            }
             errorMessage.value = error.message
         } finally {
             isLoading.value = false

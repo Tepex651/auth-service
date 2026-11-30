@@ -1,13 +1,13 @@
 from datetime import UTC, datetime, timedelta
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import jwt
 import structlog
 
 from app.containers.auth import AuthTokens, GeneratedToken
 from app.db.models.token import Token
-from app.exceptions.auth import InvalidRefreshToken
+from app.exceptions.auth import InvalidRefreshToken, RefreshTokenReuseDetected
 from app.exceptions.token import TokenCreationFailed, TokenExpired, TokenNotFound, TokenRevoked, TokenValidatorMismatch
 from app.logger import logger
 from app.repository.token import TokenRepository
@@ -39,11 +39,13 @@ class TokenService:
 
         self.logger = structlog.get_logger()
 
-    async def _issue_stateful_token(
+    async def issue_refresh_token(
         self,
         *,
         user_id: UUID,
+        family_id: UUID | None = None,
     ) -> GeneratedToken:
+        """Persist a refresh token and return its raw selector and validator."""
         selector = self.token_codec.generate_selector()
         validator = self.token_codec.generate_validator()
         now = utcnow()
@@ -55,13 +57,14 @@ class TokenService:
             validator_hash=self.token_codec.hash_validator(validator),
             user_id=user_id,
             expires_at=expires_at,
+            family_id=family_id if family_id is not None else uuid4(),
         ):
             self.logger.warning("Can't create token")
             raise TokenCreationFailed()
 
         return GeneratedToken(f"{selector}.{validator}", expires_in)
 
-    async def _resolve_stateful_token(
+    async def _authenticate_refresh_token(
         self,
         *,
         raw_token: str,
@@ -82,17 +85,24 @@ class TokenService:
             self.logger.warning("Token validation missmatch", **extra)
             raise TokenValidatorMismatch()
 
+        await self.token_repository.lock_for_user(token.user_id)
+        # Rotation or revocation may have committed while this request waited.
+        current = await self.token_repository.get_by_selector(extra["selector"])
+        if current is None:
+            raise TokenNotFound()
+        return current
+
+    def _check_refresh_token_active(self, token: Token) -> None:
+        extra = {"selector": token.selector}
         if token.revoked:
             self.logger.warning("Token revoked", **extra)
             raise TokenRevoked()
 
-        if token.expires_at < utcnow():
+        if token.expires_at <= utcnow():
             self.logger.warning("Token expired", **extra, expires_at=token.expires_at)
             raise TokenExpired()
 
         logger.info("Token resolved successfully", **extra)
-
-        return token
 
     # ---------- ACCESS TOKEN ----------
 
@@ -149,35 +159,30 @@ class TokenService:
 
     # ---------- REFRESH TOKEN ----------
 
-    async def issue_refresh_token(self, *, user_id: UUID) -> GeneratedToken:
-        """
-        Issue refresh token and persist it.
-        Returns raw token: <selector>.<validator>
-        """
-        return await self._issue_stateful_token(
-            user_id=user_id,
-        )
+    async def resolve_refresh_token(self, *, raw_token: str) -> Token:
+        token = await self._authenticate_refresh_token(raw_token=raw_token)
+        if token.rotated:
+            await self.token_repository.revoke_family(family_id=token.family_id, user_id=token.user_id)
+            self.logger.warning("Refresh token reuse detected", user_id=token.user_id, family_id=token.family_id)
+            raise RefreshTokenReuseDetected()
+        self._check_refresh_token_active(token)
+        return token
 
-    async def resolve_refresh_token(
-        self,
-        *,
-        raw_token: str,
-    ) -> Token:
-        """
-        Resolve raw refresh token to domain Token.
-        Verifies existence, revocation, expiration, hash.
-        """
-        return await self._resolve_stateful_token(raw_token=raw_token)
+    async def revoke_refresh_session(self, *, raw_token: str) -> None:
+        token = await self._authenticate_refresh_token(raw_token=raw_token)
+        if not token.rotated:
+            self._check_refresh_token_active(token)
+        await self.token_repository.revoke_family(family_id=token.family_id, user_id=token.user_id)
 
     # ---------- PUBLIC FLOWS ----------
 
-    async def issue_tokens(self, user_id: UUID, is_admin: bool) -> AuthTokens:
+    async def issue_tokens(self, user_id: UUID, is_admin: bool, *, family_id: UUID | None = None) -> AuthTokens:
         access_token = self.issue_access_token(
             user_id=user_id,
             is_admin=is_admin,
         )
 
-        refresh_token = await self.issue_refresh_token(user_id=user_id)
+        refresh_token = await self.issue_refresh_token(user_id=user_id, family_id=family_id)
 
         return AuthTokens(
             access_token=access_token,
@@ -185,16 +190,12 @@ class TokenService:
         )
 
     async def rotate_tokens(self, *, refresh_token_id: UUID, user_id: UUID, is_admin: bool) -> AuthTokens:
-        if not await self.token_repository.revoke_active_by_id(token_id=refresh_token_id, user_id=user_id):
+        await self.token_repository.lock_for_user(user_id)
+        family_id = await self.token_repository.rotate_active_by_id(token_id=refresh_token_id, user_id=user_id)
+        if family_id is None:
             raise InvalidRefreshToken()
 
-        return await self.issue_tokens(user_id=user_id, is_admin=is_admin)
-
-    async def revoke_token(self, token_id: UUID) -> None:
-        """
-        Revoke a single refresh token.
-        """
-        await self.token_repository.revoke_by_id(token_id=token_id)
+        return await self.issue_tokens(user_id=user_id, is_admin=is_admin, family_id=family_id)
 
     async def revoke_all_tokens_for_user(self, user_id: UUID) -> None:
         """

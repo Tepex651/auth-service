@@ -1,34 +1,15 @@
-const API_URL = import.meta.env.VITE_API_URL
+const AUTH = '/api/v1/auth'
 
-/*
+let csrfRequest
+let refreshRequest
+let pendingRefreshChallenge
+
 async function request(path, options = {}) {
-    const response = await fetch(`${API_URL}${path}`, options)
+    const response = await fetch(path, { ...options, credentials: 'include' })
     const data = await response.json().catch(() => null)
 
     if (!response.ok) {
         const detail = data?.detail
-
-        let message = 'Something went wrong'
-
-        if (typeof detail === 'string') {
-            message = detail
-        } else if (Array.isArray(detail)) {
-            message = detail.map(error => error.msg).join(', ')
-        }
-
-        throw new Error(message)
-    }
-
-    return data
-}
-*/
-async function request(path, options = {}) {
-    const response = await fetch(path, options)
-    const data = await response.json().catch(() => null)
-
-    if (!response.ok) {
-        const detail = data?.detail
-
         let message = typeof data?.message === 'string' ? data.message : 'Something went wrong'
 
         if (typeof detail === 'string') {
@@ -37,72 +18,94 @@ async function request(path, options = {}) {
             message = detail.map(error => error.msg).join(', ')
         }
 
-        throw Object.assign(new Error(message), { status: response.status })
+        throw Object.assign(new Error(message), { status: response.status, code: data?.error })
     }
 
     return data
 }
 
-export async function login(email, password) {
-    return request('/api/v1/auth/login', {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({'email': email, 'password': password}),
-        credentials: 'include',
+function getCsrfToken() {
+    csrfRequest ??= request(`${AUTH}/csrf`).then(result => result.csrf_token).catch(error => {
+        csrfRequest = undefined
+        throw error
+    })
+    return csrfRequest
+}
+
+async function post(path, options = {}) {
+    function send(token) {
+        return request(`${AUTH}${path}`, {
+            ...options,
+            method: 'POST',
+            headers: { ...options.headers, 'X-CSRF-Token': token },
+        })
+    }
+
+    const submitted = getCsrfToken()
+    try {
+        return await send(await submitted)
+    } catch (error) {
+        if (error.code !== 'invalid_csrf_token') throw error
+        if (csrfRequest === submitted) csrfRequest = undefined
+        return send(await getCsrfToken())
+    }
+}
+
+function postJson(path, data) {
+    return post(path, {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
     })
 }
 
-export async function verifyMfa(challengeToken, code) {
-    return request('/api/v1/auth/mfa/verify', {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({ challenge_token: challengeToken, code }),
-        credentials: 'include',
+function withSessionLock(callback) {
+    const locks = globalThis.navigator?.locks
+    return locks ? locks.request('auth-service:session', callback) : callback()
+}
+
+export function login(email, password) {
+    return postJson('/login', { email, password })
+}
+
+export function verifyMfa(challengeToken, code) {
+    return withSessionLock(() => postJson('/mfa/verify', { challenge_token: challengeToken, code }))
+}
+
+export function getMe(signal) {
+    return request('/api/v1/users/me', { signal })
+}
+
+export function refreshSession() {
+    refreshRequest ??= withSessionLock(() => post('/refresh')).finally(() => {
+        refreshRequest = undefined
     })
+    return refreshRequest
 }
 
-export async function getMe(signal) {
-    return request('/api/v1/users/me', { credentials: 'include', signal })
+export function logout() {
+    return withSessionLock(() => post('/logout'))
 }
 
-export async function register(email, password, username) {
-    return request('/api/v1/auth/register', {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-            'email': email,
-            'password': password,
-            'username': username
-        }),
-        credentials: 'include',
-    })
+export function setRefreshChallenge(token) {
+    pendingRefreshChallenge = token
 }
 
-export async function initResetPassword(email) {
-    return request('/api/v1/auth/reset-password', {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({'email': email}),
-        credentials: 'include',
-    })
+export function takeRefreshChallenge() {
+    const token = pendingRefreshChallenge
+    pendingRefreshChallenge = undefined
+    return token
 }
 
-export async function confirmResetPassword(token, newPassword, confirmPassword) {
-    return request('/api/v1/auth/reset-password/confirm', {
-        method: 'POST',
-        body: new URLSearchParams({
-            token,
-            new_password: newPassword,
-            confirm_password: confirmPassword,
-        }),
-        credentials: 'include',
+export function register(email, password, username) {
+    return postJson('/register', { email, password, username })
+}
+
+export function initResetPassword(email) {
+    return postJson('/reset-password', { email })
+}
+
+export function confirmResetPassword(token, newPassword, confirmPassword) {
+    return post('/reset-password/confirm', {
+        body: new URLSearchParams({ token, new_password: newPassword, confirm_password: confirmPassword }),
     })
 }

@@ -27,4 +27,4 @@ class SessionCookies:
 
     def clear(self, response: Response) -> None:
         for name in (_ACCESS_COOKIE, _REFRESH_COOKIE):
-            response.delete_cookie(key=name, path=_COOKIE_PATH)
+            response.delete_cookie(key=name, path=_COOKIE_PATH, httponly=True, secure=self.secure, samesite="lax")

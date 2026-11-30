@@ -8,10 +8,12 @@ from uuid import uuid4
 import pytest
 from httpx import AsyncClient
 
+from tests.browser_client import BrowserClient
+
 
 @pytest.fixture
 async def client():
-    async with AsyncClient(base_url=os.getenv("BASE_URL", "http://localhost:8000"), timeout=15.0) as client:
+    async with BrowserClient(base_url=os.getenv("BASE_URL", "http://localhost:8000"), timeout=15.0) as client:
         yield client
 
 

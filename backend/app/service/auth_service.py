@@ -104,8 +104,9 @@ class AuthService:
             raise InvalidChallengeToken() from exc
 
         user = await self._get_session_user(challenge.user_id)
+        tokens = await self._complete_refresh(user, refresh_token_id)
         await self.challenge_service.finish_challenge(challenge_selector=challenge.selector)
-        return await self._complete_refresh(user, refresh_token_id)
+        return tokens
 
     async def register(self, username: str, password: SecretStr, email: EmailStr) -> User:
         user = await self.user_service.create_user(username=username, password=password, email=email)
@@ -131,9 +132,7 @@ class AuthService:
         return await self._complete_login(user_id=user.id)
 
     async def logout(self, refresh_token: str) -> None:
-        token = await self.token_service.resolve_refresh_token(raw_token=refresh_token)
-
-        await self.token_service.revoke_token(token_id=token.id)
+        await self.token_service.revoke_refresh_session(raw_token=refresh_token)
 
     async def refresh_tokens(self, refresh_token: str) -> AuthResult:
         token = await self.token_service.resolve_refresh_token(raw_token=refresh_token)

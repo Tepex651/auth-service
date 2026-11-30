@@ -40,7 +40,7 @@ async def test_auth_flow(client, account):
     assert profile.json()["id"] == user["id"]
 
 
-async def test_expired_access_token_denied(client, account):
+async def test_refresh_restores_session_after_access_token_expires(client, account):
     signed_in = await login(client, account)
     assert_session(signed_in)
     assert (await client.get(ME)).status_code == 200
@@ -51,10 +51,14 @@ async def test_expired_access_token_denied(client, account):
     await sleep(max(0, cookie.expires - time()) + 1)
 
     # Resend the expired token to exercise the API's validation after the client drops it.
-    client.cookies.clear()
+    client.cookies.delete("access_token")
     client.cookies.set("access_token", cookie.value)
     expired = await client.get(ME)
     assert expired.status_code == 401, expired.text
+    client.cookies.delete("access_token")
+
+    assert_session(await client.post(f"{AUTH}/refresh"))
+    assert (await client.get(ME)).status_code == 200
 
 
 async def test_logout(client, account):

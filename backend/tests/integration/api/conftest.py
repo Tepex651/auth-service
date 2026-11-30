@@ -16,7 +16,7 @@ import pytest_asyncio
 from alembic import command
 from alembic.config import Config
 from cryptography.fernet import Fernet
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport
 from sqlalchemy import create_engine, delete, select, update
 from sqlalchemy.engine import make_url
 
@@ -32,6 +32,7 @@ from app.db.models.user import User
 from app.db.models.user_mfa import UserMFA
 from app.notification.email_notification import EmailNotification
 from app.settings import AppSettings, DB_Settings, RedisSettings, Settings, SMTP_Settings, TokenSettings
+from tests.browser_client import BrowserClient
 from tests.settings import load_test_settings
 
 
@@ -110,6 +111,7 @@ def test_settings(migrated_database):
             env=Environment.TEST,
             app_host="127.0.0.1",
             app_port="8000",
+            browser_origins=["https://auth.localhost", "https://trusted.localhost"],
             encryption_current_key=Fernet.generate_key().decode(),
             bcrypt_cost=4,
             log_level=LogLevel.WARNING,
@@ -198,7 +200,7 @@ async def api_client(api_app, test_data, mailbox):
     original = api_app.dependency_overrides.copy()
     api_app.dependency_overrides[get_email_notification] = lambda: EmailNotification(email_client=mailbox)
     try:
-        async with AsyncClient(
+        async with BrowserClient(
             transport=ASGITransport(app=api_app, raise_app_exceptions=False), base_url="https://auth.localhost"
         ) as client:
             yield client

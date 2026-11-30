@@ -1,6 +1,8 @@
 """HTTP scenarios for app.api.v1.routers.auth, backed by a real test database."""
 
-from asyncio import gather
+from asyncio import Barrier, gather, wait_for
+from datetime import timedelta
+from http.cookies import SimpleCookie
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -8,6 +10,7 @@ import pyotp
 import pytest
 
 from app.containers.enums import ChallengeType, Environment
+from app.repository.token import TokenRepository
 
 pytestmark = [pytest.mark.postgres, pytest.mark.asyncio(loop_scope="session")]
 REGISTER_URL = "/api/v1/auth/register"
@@ -207,21 +210,130 @@ async def test_refresh_issues_working_session(api_client, api_app, account_facto
     assert profile.json()["id"] == str(account.id)
 
 
+@pytest.mark.parametrize("with_mfa", [False, True], ids=["password", "mfa"])
+async def test_refresh_restores_session_after_access_token_expiry(
+    api_client, account_factory, login_account, mfa_account, access_token_factory, with_mfa
+):
+    if with_mfa:
+        account, secret = mfa_account
+    else:
+        account = await account_factory()
+        await login_account(account)
+    refresh_token = api_client.cookies["refresh_token"]
+    api_client.cookies.delete("access_token")
+    api_client.cookies.set("access_token", access_token_factory(account, ttl=timedelta(seconds=-10)))
+    expired = await api_client.get("/api/v1/users/me")
+    assert expired.status_code == 401
+    assert expired.json()["error"] == "invalid_session"
+    api_client.cookies.delete("access_token")
+
+    restored = await api_client.post("/api/v1/auth/refresh")
+    assert restored.status_code == 200
+    if with_mfa:
+        assert not restored.headers.get_list("set-cookie")
+        restored = await api_client.post(
+            "/api/v1/auth/mfa/verify",
+            json={"challenge_token": restored.json()["challenge_token"], "code": pyotp.TOTP(secret).now()},
+        )
+        assert restored.status_code == 200
+    assert restored.cookies.get("access_token")
+    assert restored.cookies["refresh_token"] != refresh_token
+    profile = await api_client.get("/api/v1/users/me")
+    assert profile.status_code == 200
+    assert profile.json()["id"] == str(account.id)
+
+
 async def test_refresh_rejects_old_token_after_rotation(api_client, account_factory, login_account):
-    first = await login_account(await account_factory())
-    old_token = first.cookies["refresh_token"]
-    assert (await api_client.post("/api/v1/auth/refresh")).status_code == 200
+    account = await account_factory()
+    other_session = await login_account(account)
+    first = await login_account(account)
+
+    async def refresh(token):
+        api_client.cookies.clear()
+        api_client.cookies.set("refresh_token", token)
+        return await api_client.post("/api/v1/auth/refresh")
+
+    old = first.cookies["refresh_token"]
+    rotated = await api_client.post("/api/v1/auth/refresh")
+    assert rotated.status_code == 200
+    selector = old.split(".", 1)[0]
+    assert (await refresh(f"{selector}.{uuid4().hex}")).status_code == 401
+    newest = await refresh(rotated.cookies["refresh_token"])
+    assert newest.status_code == 200
+
+    replayed = await refresh(old)
+    assert replayed.status_code == 401
+    assert replayed.json()["error"] == "invalid_session"
+    assert not replayed.headers.get_list("set-cookie")
+    assert (await refresh(newest.cookies["refresh_token"])).status_code == 401
+    assert (await refresh(other_session.cookies["refresh_token"])).status_code == 200
+
+
+async def test_concurrent_refresh_revokes_the_rotated_family(api_client, account_factory, login_account, monkeypatch):
+    await login_account(await account_factory())
+    original = TokenRepository.get_by_selector
+    barrier = Barrier(2)
+    reads = 0
+
+    async def synchronize_first_reads(self, selector):
+        nonlocal reads
+        token = await original(self, selector)
+        reads += 1
+        if reads <= 2:
+            await wait_for(barrier.wait(), timeout=5)
+        return token
+
+    with monkeypatch.context() as patch:
+        patch.setattr(TokenRepository, "get_by_selector", synchronize_first_reads)
+        responses = await gather(*(api_client.post("/api/v1/auth/refresh") for _ in range(2)))
+    success, rejected = sorted(responses, key=lambda response: response.status_code)
+    assert success.status_code == 200
+    assert rejected.status_code == 401
+    assert rejected.json()["error"] == "invalid_session"
+
     api_client.cookies.clear()
-    api_client.cookies.set("refresh_token", old_token)
+    api_client.cookies.set("refresh_token", success.cookies["refresh_token"])
     assert (await api_client.post("/api/v1/auth/refresh")).status_code == 401
 
 
-@pytest.mark.parametrize("state", ["revoked", "expired"])
-async def test_refresh_rejects_unusable_token(api_client, account_factory, login_account, expire_token, state):
+async def test_refresh_issue_failure_rolls_back_rotation(
+    api_client, account_factory, login_account, session_factory, monkeypatch
+):
     logged_in = await login_account(await account_factory())
-    await expire_token(logged_in.cookies["refresh_token"], revoked=state == "revoked")
+    original = TokenRepository.insert
+    inserted_selector = None
+
+    async def fail_after_insert(self, *args, **kwargs):
+        nonlocal inserted_selector
+        inserted = await original(self, *args, **kwargs)
+        assert inserted is not None
+        inserted_selector = inserted.selector
+        return None
+
+    with monkeypatch.context() as patch:
+        patch.setattr(TokenRepository, "insert", fail_after_insert)
+        failed = await api_client.post("/api/v1/auth/refresh")
+    assert failed.status_code == 409
+    assert failed.json()["error"] == "token_creation_failed"
+    assert not failed.headers.get_list("set-cookie")
+    assert api_client.cookies["refresh_token"] == logged_in.cookies["refresh_token"]
+    assert (await api_client.post("/api/v1/auth/refresh")).status_code == 200
+
+    assert inserted_selector is not None
+    async with session_factory() as session:
+        assert await TokenRepository(session).get_by_selector(inserted_selector) is None
+
+
+@pytest.mark.parametrize("state", ["missing", "malformed", "unknown", "revoked", "expired"])
+async def test_refresh_rejects_unusable_token(api_client, account_factory, login_account, expire_token, state):
+    if state in {"expired", "revoked"}:
+        logged_in = await login_account(await account_factory())
+        await expire_token(logged_in.cookies["refresh_token"], revoked=state == "revoked")
+    elif state != "missing":
+        api_client.cookies.set("refresh_token", "invalid" if state == "malformed" else "unknown.selector")
     response = await api_client.post("/api/v1/auth/refresh")
     assert response.status_code == 401
+    assert response.json()["error"] == "invalid_session"
     assert not response.headers.get_list("set-cookie")
 
 
@@ -235,22 +347,54 @@ async def test_refresh_checks_current_account_state(api_client, account_factory,
     assert not response.headers.get_list("set-cookie")
 
 
-async def test_logout_clears_cookies_and_revokes_refresh(api_client, account_factory, login_account):
+@pytest.mark.parametrize("stale_cookie", [False, True], ids=["current", "rotated"])
+async def test_logout_clears_cookies_and_revokes_refresh(api_client, account_factory, login_account, stale_cookie):
     logged_in = await login_account(await account_factory())
-    refresh = logged_in.cookies["refresh_token"]
+    session = logged_in
+    if stale_cookie:
+        session = await api_client.post("/api/v1/auth/refresh")
+        assert session.status_code == 200
+        api_client.cookies.delete("refresh_token")
+        api_client.cookies.set("refresh_token", logged_in.cookies["refresh_token"], domain=api_client.base_url.host)
+
     response = await api_client.post("/api/v1/auth/logout")
     assert response.status_code == 204
     assert response.content == b""
     assert not api_client.cookies.get("access_token")
     assert not api_client.cookies.get("refresh_token")
     assert (await api_client.get("/api/v1/users/me")).status_code == 401
-    api_client.cookies.set("refresh_token", refresh)
+    api_client.cookies.set("access_token", session.cookies["access_token"])
+    assert (await api_client.get("/api/v1/users/me")).status_code == 200
+    api_client.cookies.set("refresh_token", session.cookies["refresh_token"])
     assert (await api_client.post("/api/v1/auth/refresh")).status_code == 401
 
 
 async def test_logout_without_session_is_idempotent(api_client):
     assert (await api_client.post("/api/v1/auth/logout")).status_code == 204
     assert (await api_client.post("/api/v1/auth/logout")).status_code == 204
+
+
+@pytest.mark.parametrize("api_app", [Environment.DEV, Environment.PROD], indirect=True)
+@pytest.mark.parametrize("refresh_cookie", [None, "invalid"])
+async def test_logout_clears_cookies_for_an_unusable_session(api_client, api_app, refresh_cookie):
+    api_client.cookies.set("access_token", "old-access-token")
+    if refresh_cookie is not None:
+        api_client.cookies.set("refresh_token", refresh_cookie)
+
+    response = await api_client.post("/api/v1/auth/logout")
+
+    assert response.status_code == 204
+    cookies = SimpleCookie()
+    for header in response.headers.get_list("set-cookie"):
+        cookies.load(header)
+    assert set(cookies) == {"access_token", "refresh_token"}
+    secure = api_app.state.settings.app.env == Environment.PROD
+    for cookie in cookies.values():
+        assert cookie["max-age"] == "0"
+        assert cookie["path"] == "/"
+        assert cookie["samesite"] == "lax"
+        assert cookie["httponly"] is True
+        assert bool(cookie["secure"]) is secure
 
 
 async def test_password_reset_changes_credentials_and_revokes_old_session(
@@ -561,6 +705,39 @@ async def test_mfa_refresh_requires_verification_before_issuing_session(api_clie
     api_client.cookies.clear()
     api_client.cookies.set("refresh_token", other_refresh)
     assert "challenge_token" in (await api_client.post("/api/v1/auth/refresh")).json()
+
+
+@pytest.mark.parametrize("operation", ["logout", "reuse"])
+async def test_pending_mfa_refresh_cannot_restore_revoked_family(api_client, mfa_account, operation):
+    _, secret = mfa_account
+    original = api_client.cookies["refresh_token"]
+
+    async def challenge():
+        response = await api_client.post("/api/v1/auth/refresh")
+        assert response.status_code == 200
+        return response.json()["challenge_token"]
+
+    async def verify(token):
+        return await api_client.post(
+            "/api/v1/auth/mfa/verify",
+            json={"challenge_token": token, "code": pyotp.TOTP(secret).now()},
+        )
+
+    if operation == "reuse":
+        assert (await verify(await challenge())).status_code == 200
+    pending = await challenge()
+
+    if operation == "logout":
+        assert (await api_client.post("/api/v1/auth/logout")).status_code == 204
+    else:
+        api_client.cookies.clear()
+        api_client.cookies.set("refresh_token", original)
+        assert (await api_client.post("/api/v1/auth/refresh")).status_code == 401
+
+    rejected = await verify(pending)
+    assert rejected.status_code == 401
+    assert rejected.json()["error"] == "invalid_session"
+    assert not rejected.headers.get_list("set-cookie")
 
 
 async def test_mfa_disable_does_not_disclose_existing_secret(api_client, mfa_account):

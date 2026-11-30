@@ -1,7 +1,8 @@
 from datetime import timedelta
 from functools import lru_cache
+from urllib.parse import urlsplit
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.containers.enums import Environment, LogLevel
@@ -21,12 +22,36 @@ class AppSettings(SettingsBase):
     name: str = "Auth Service"
     app_host: str
     app_port: str
+    browser_origins: list[str] | None = None
 
     encryption_current_key: str
     encryption_previous_key: str | None = None
     bcrypt_cost: int = 12
 
     log_level: LogLevel = LogLevel.INFO
+
+    @field_validator("browser_origins")
+    @classmethod
+    def validate_browser_origins(cls, origins: list[str] | None) -> list[str] | None:
+        for origin in origins or []:
+            url = urlsplit(origin)
+            if (
+                url.scheme not in ("http", "https")
+                or not url.hostname
+                or "*" in origin
+                or url.username is not None
+                or origin != f"{url.scheme}://{url.netloc}"
+            ):
+                raise ValueError("BROWSER_ORIGINS must contain exact HTTP(S) origins")
+        return origins
+
+    @property
+    def allowed_browser_origins(self) -> list[str]:
+        if self.browser_origins is not None:
+            return self.browser_origins
+        if self.env == Environment.PROD:
+            return []
+        return ["http://auth.localhost", "http://localhost:8000", "http://localhost:5173"]
 
     @model_validator(mode="after")
     def validate_security(self):

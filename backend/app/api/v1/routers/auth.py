@@ -4,6 +4,7 @@ from fastapi import APIRouter, Cookie, Depends, Form, Response, status
 
 from app.api.dependencies.auth import get_current_user
 from app.api.dependencies.service import get_auth_service
+from app.api.exceptions import build_error_response
 from app.api.session_cookies import SessionCookies
 from app.api.v1.schemas.queries.token import ResetPasswordQuery
 from app.api.v1.schemas.requests.mfa import ConfirmMFASetupRequest
@@ -18,7 +19,18 @@ from app.api.v1.schemas.responses.token import AuthenticationSuccessResponse, Lo
 from app.api.v1.schemas.responses.user import RegisterResponse, ResetPasswordResponse
 from app.containers.auth import AuthTokens
 from app.db.models.user import User
+from app.exceptions.auth import InvalidRefreshToken, InvalidSession, RefreshTokenReuseDetected
+from app.exceptions.token import TokenExpired, TokenFormatInvalid, TokenNotFound, TokenRevoked, TokenValidatorMismatch
 from app.service.auth_service import AuthService
+
+_INVALID_REFRESH_TOKEN = (
+    InvalidRefreshToken,
+    TokenExpired,
+    TokenFormatInvalid,
+    TokenNotFound,
+    TokenRevoked,
+    TokenValidatorMismatch,
+)
 
 
 def create_auth_router(session_cookies: SessionCookies) -> APIRouter:
@@ -58,9 +70,20 @@ def create_auth_router(session_cookies: SessionCookies) -> APIRouter:
     async def refresh(
         response: Response,
         auth_service: Annotated[AuthService, Depends(get_auth_service)],
-        refresh_token: str = Cookie(),
-    ) -> LoginResponse:
-        result = await auth_service.refresh_tokens(refresh_token)
+        refresh_token: str | None = Cookie(default=None),
+    ) -> LoginResponse | Response:
+        if not refresh_token:
+            raise InvalidSession()
+        try:
+            result = await auth_service.refresh_tokens(refresh_token)
+        except RefreshTokenReuseDetected:
+            # Let the database dependency commit the revocation before sending the 401.
+            error = InvalidSession()
+            return build_error_response(
+                status_code=error.http_status, error_type=error.error_type, message=error.get_message()
+            )
+        except _INVALID_REFRESH_TOKEN as exc:
+            raise InvalidSession() from exc
 
         if isinstance(result, AuthTokens):
             session_cookies.set(response, result)
@@ -78,7 +101,10 @@ def create_auth_router(session_cookies: SessionCookies) -> APIRouter:
         refresh_token: str | None = Cookie(default=None),
     ):
         if refresh_token:
-            await auth_service.logout(refresh_token)
+            try:
+                await auth_service.logout(refresh_token)
+            except _INVALID_REFRESH_TOKEN:
+                pass
 
         session_cookies.clear(response)
 
@@ -118,12 +144,15 @@ def create_auth_router(session_cookies: SessionCookies) -> APIRouter:
         return await auth_service.enable_mfa(user=user)
 
     @router.post("/mfa/verify")
-    async def varify_mfa(
+    async def verify_mfa(
         body: ConfirmMFASetupRequest,
         response: Response,
         auth_service: Annotated[AuthService, Depends(get_auth_service)],
     ) -> AuthenticationSuccessResponse | None:
-        tokens = await auth_service.verify_mfa_challenge(code=body.code, challenge_token=body.challenge_token)
+        try:
+            tokens = await auth_service.verify_mfa_challenge(code=body.code, challenge_token=body.challenge_token)
+        except InvalidRefreshToken as exc:
+            raise InvalidSession() from exc
         if tokens is not None:
             session_cookies.set(response, tokens)
             return AuthenticationSuccessResponse()
