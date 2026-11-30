@@ -122,9 +122,10 @@ async def test_reset_password_via_email(client, account, mail_link):
     new_password = "e2e-reset-password"
     reset = await client.post(
         f"{AUTH}/reset-password/confirm",
-        data={"token": token, "new_password": new_password, "confirm_password": new_password},
+        json={"token": token, "new_password": new_password, "confirm_password": new_password},
     )
     assert reset.status_code == 200, reset.text
+    assert reset.json() == {"message": "Password reset successfully. You can now sign in with your new password."}
 
     rejected = await login(client, account)
     assert rejected.status_code == 401, rejected.text

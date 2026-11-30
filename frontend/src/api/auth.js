@@ -1,4 +1,5 @@
 const AUTH = '/api/v1/auth'
+const ME = '/api/v1/users/me'
 
 let csrfRequest
 let refreshRequest
@@ -34,7 +35,7 @@ function getCsrfToken() {
 
 async function post(path, options = {}) {
     function send(token) {
-        return request(`${AUTH}${path}`, {
+        return request(path, {
             ...options,
             method: 'POST',
             headers: { ...options.headers, 'X-CSRF-Token': token },
@@ -64,26 +65,33 @@ function withSessionLock(callback) {
 }
 
 export function login(email, password) {
-    return postJson('/login', { email, password })
+    return postJson(`${AUTH}/login`, { email, password })
 }
 
 export function verifyMfa(challengeToken, code) {
-    return withSessionLock(() => postJson('/mfa/verify', { challenge_token: challengeToken, code }))
+    return withSessionLock(() => postJson(`${AUTH}/mfa/verify`, { challenge_token: challengeToken, code }))
 }
 
 export function getMe(signal) {
-    return request('/api/v1/users/me', { signal })
+    return request(ME, { signal })
+}
+
+export function changePassword(currentPassword, newPassword) {
+    return withSessionLock(() => postJson(`${ME}/password`, {
+        old_password: currentPassword,
+        new_password: newPassword,
+    }))
 }
 
 export function refreshSession() {
-    refreshRequest ??= withSessionLock(() => post('/refresh')).finally(() => {
+    refreshRequest ??= withSessionLock(() => post(`${AUTH}/refresh`)).finally(() => {
         refreshRequest = undefined
     })
     return refreshRequest
 }
 
 export function logout() {
-    return withSessionLock(() => post('/logout'))
+    return withSessionLock(() => post(`${AUTH}/logout`))
 }
 
 export function setRefreshChallenge(token) {
@@ -97,15 +105,17 @@ export function takeRefreshChallenge() {
 }
 
 export function register(email, password, username) {
-    return postJson('/register', { email, password, username })
+    return postJson(`${AUTH}/register`, { email, password, username })
 }
 
 export function initResetPassword(email) {
-    return postJson('/reset-password', { email })
+    return postJson(`${AUTH}/reset-password`, { email })
 }
 
 export function confirmResetPassword(token, newPassword, confirmPassword) {
-    return post('/reset-password/confirm', {
-        body: new URLSearchParams({ token, new_password: newPassword, confirm_password: confirmPassword }),
+    return postJson(`${AUTH}/reset-password/confirm`, {
+        token,
+        new_password: newPassword,
+        confirm_password: confirmPassword,
     })
 }

@@ -45,6 +45,10 @@ All paths below use the `/api/v1` prefix.
 | Request and confirm a password reset | `POST /auth/reset-password`, `POST /auth/reset-password/confirm` |
 | Read the current profile or change its password | `GET /users/me`, `POST /users/me/password` |
 
+To confirm a password reset, send JSON with `token`, `new_password`, and `confirm_password` to
+`POST /api/v1/auth/reset-password/confirm`. A successful reset returns `200` with a JSON
+`message` and the user can sign in with the new password.
+
 ### Browser authentication
 
 The web app and `/api/v1` share an origin through nginx. Clients send credentials with their requests. The server uses host-only `access_token` and `refresh_token` cookies with `HttpOnly`, `SameSite=Lax`, `Path=/`, and a `Max-Age` matching each token's configured lifetime. In production (`ENV=prod`), cookies also use `Secure` and the browser needs HTTPS. The browser app keeps session tokens out of JavaScript.

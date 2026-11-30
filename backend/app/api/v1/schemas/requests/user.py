@@ -39,7 +39,7 @@ class ResetUserPasswordRequest(BaseRequestSchema):
 
 
 class ConfirmResetUserPasswordRequest(BaseRequestSchema):
-    token: str
+    token: str = Field(pattern=r"^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$")
     new_password: SecretStr
     confirm_password: SecretStr
 

@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Cookie, Depends, Form, Response, status
+from fastapi import APIRouter, Cookie, Depends, Response, status
 
 from app.api.dependencies.auth import get_current_user
 from app.api.dependencies.service import get_auth_service
@@ -16,7 +16,7 @@ from app.api.v1.schemas.requests.user import (
 )
 from app.api.v1.schemas.responses.mfa import MFAEnableResponse, MFARequiredResponse
 from app.api.v1.schemas.responses.token import AuthenticationSuccessResponse, LoginResponse
-from app.api.v1.schemas.responses.user import RegisterResponse, ResetPasswordResponse
+from app.api.v1.schemas.responses.user import ConfirmResetPasswordResponse, RegisterResponse, ResetPasswordResponse
 from app.containers.auth import AuthTokens
 from app.db.models.user import User
 from app.exceptions.auth import InvalidRefreshToken, InvalidSession, RefreshTokenReuseDetected
@@ -119,15 +119,16 @@ def create_auth_router(session_cookies: SessionCookies) -> APIRouter:
 
         return ResetPasswordResponse()
 
-    @router.post("/reset-password/confirm")
+    @router.post("/reset-password/confirm", response_model=ConfirmResetPasswordResponse)
     async def confirm_reset_password(
         auth_service: Annotated[AuthService, Depends(get_auth_service)],
-        body: Annotated[ConfirmResetUserPasswordRequest, Form()],
-    ):
+        body: ConfirmResetUserPasswordRequest,
+    ) -> ConfirmResetPasswordResponse:
         await auth_service.reset_password(
             token=body.token,
             new_password=body.new_password,
         )
+        return ConfirmResetPasswordResponse()
 
     @router.get("/confirm-email", status_code=status.HTTP_201_CREATED)
     async def confirm_email(

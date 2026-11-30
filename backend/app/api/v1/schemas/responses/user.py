@@ -27,3 +27,7 @@ class RegisterResponse(BaseResponseSchema):
 
 class ResetPasswordResponse(BaseResponseSchema):
     message: str = "Initiated password reset. Please check your email for further instructions."
+
+
+class ConfirmResetPasswordResponse(BaseResponseSchema):
+    message: str = "Password reset successfully. You can now sign in with your new password."

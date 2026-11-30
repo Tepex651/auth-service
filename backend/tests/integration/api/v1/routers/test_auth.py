@@ -406,7 +406,10 @@ async def test_password_reset_changes_credentials_and_revokes_old_session(
     assert (await api_client.post("/api/v1/auth/reset-password", json={"email": account.email})).status_code == 200
     token = email_token(account.email, "Reset your password")
     body = {"token": token, "new_password": "reset-password-new", "confirm_password": "reset-password-new"}
-    assert (await api_client.post("/api/v1/auth/reset-password/confirm", data=body)).status_code == 200
+    reset = await api_client.post("/api/v1/auth/reset-password/confirm", json=body)
+    assert reset.status_code == 200
+    assert reset.json() == {"message": "Password reset successfully. You can now sign in with your new password."}
+    assert not reset.headers.get_list("set-cookie")
     api_client.cookies.clear()
     api_client.cookies.set("refresh_token", old_refresh)
     assert (await api_client.post("/api/v1/auth/refresh")).status_code == 401
@@ -419,7 +422,28 @@ async def test_password_reset_changes_credentials_and_revokes_old_session(
     )
     assert accepted.status_code == 200
     assert (await api_client.get("/api/v1/users/me")).status_code == 200
-    assert (await api_client.post("/api/v1/auth/reset-password/confirm", data=body)).status_code == 400
+    reused = await api_client.post("/api/v1/auth/reset-password/confirm", json=body)
+    assert reused.status_code == 400
+    assert reused.json()["error"] == "challenge_already_consumed"
+
+
+@pytest.mark.parametrize("token", [None, "", "invalid-link", f"{'a' * 22}.{'b' * 73}"])
+async def test_password_reset_requires_a_well_formed_token(api_client, token):
+    body = {"new_password": "new-password", "confirm_password": "new-password"}
+    if token is not None:
+        body["token"] = token
+    response = await api_client.post("/api/v1/auth/reset-password/confirm", json=body)
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "token"]
+
+
+async def test_password_reset_rejects_an_unknown_token(api_client):
+    response = await api_client.post(
+        "/api/v1/auth/reset-password/confirm",
+        json={"token": f"{'a' * 22}.{'b' * 43}", "new_password": "new-password", "confirm_password": "new-password"},
+    )
+    assert response.status_code == 404
+    assert response.json()["error"] == "challenge_not_found"
 
 
 async def test_password_reset_unknown_email_has_same_public_response(api_client, account_factory, mailbox):
@@ -448,7 +472,7 @@ async def test_password_update_consumes_pending_challenges(
     async def confirm_reset(token):
         return await api_client.post(
             "/api/v1/auth/reset-password/confirm",
-            data={"token": token, "new_password": new_password, "confirm_password": new_password},
+            json={"token": token, "new_password": new_password, "confirm_password": new_password},
         )
 
     old_reset_token = await request_reset(account)
@@ -494,14 +518,16 @@ async def test_reset_rejection_preserves_old_credentials(api_client, account_fac
         "new_password": "new-password",
         "confirm_password": "different" if case == "mismatch" else "new-password",
     }
-    response = await api_client.post("/api/v1/auth/reset-password/confirm", data=body)
+    response = await api_client.post("/api/v1/auth/reset-password/confirm", json=body)
     assert response.status_code == (422 if case == "mismatch" else 400)
     assert (
         await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
     ).status_code == 200
     if case == "mismatch":
         body["confirm_password"] = body["new_password"]
-        assert (await api_client.post("/api/v1/auth/reset-password/confirm", data=body)).status_code == 200
+        assert (await api_client.post("/api/v1/auth/reset-password/confirm", json=body)).status_code == 200
+    else:
+        assert response.json()["error"] == "challenge_expired"
 
 
 async def test_email_verification_token_cannot_reset_password(api_client, email_token, registration_payload):
@@ -509,7 +535,7 @@ async def test_email_verification_token_cannot_reset_password(api_client, email_
     token = email_token(registration_payload["email"], "Verify your email address")
     response = await api_client.post(
         "/api/v1/auth/reset-password/confirm",
-        data={"token": token, "new_password": "new-password", "confirm_password": "new-password"},
+        json={"token": token, "new_password": "new-password", "confirm_password": "new-password"},
     )
     assert response.status_code == 400
     assert (await api_client.get("/api/v1/auth/confirm-email", params={"token": token})).status_code == 201
@@ -536,7 +562,7 @@ async def test_email_operations_reject_mfa_challenges(api_client, account_factor
     confirm = await api_client.get("/api/v1/auth/confirm-email", params={"token": token})
     reset = await api_client.post(
         "/api/v1/auth/reset-password/confirm",
-        data={"token": token, "new_password": "new-password", "confirm_password": "new-password"},
+        json={"token": token, "new_password": "new-password", "confirm_password": "new-password"},
     )
 
     for response in (confirm, reset):
