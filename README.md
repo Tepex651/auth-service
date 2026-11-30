@@ -45,7 +45,21 @@ All paths below use the `/api/v1` prefix.
 | Request and confirm a password reset | `POST /auth/reset-password`, `POST /auth/reset-password/confirm` |
 | Read the current profile or change its password | `GET /users/me`, `POST /users/me/password` |
 
-Sign-in takes an email and password. If MFA is required, sign-in or refresh returns a `challenge_token`. Submit it with the TOTP `code` to `/api/v1/auth/mfa/verify` to finish. Successful sign-in and refresh set the `access_token` and `refresh_token` cookies.
+### Browser authentication
+
+The web app and `/api/v1` share an origin through nginx. Clients send credentials with their requests. The server uses host-only `access_token` and `refresh_token` cookies with `HttpOnly`, `SameSite=Lax`, `Path=/`, and a `Max-Age` matching each token's configured lifetime. In production (`ENV=prod`), cookies also use `Secure` and the browser needs HTTPS. The browser app keeps session tokens out of JavaScript.
+
+| Scenario | API response and browser action |
+| --- | --- |
+| Sign-in or refresh succeeds | `200` with `{"message":"Authentication successful"}` and both session cookies. Sign-in accepts `email` and `password`. |
+| Sign-in or refresh requires MFA | `200` with `{"challenge_token":"…"}`. Submit the token and the TOTP `code` to `POST /api/v1/auth/mfa/verify`. Completion sets both cookies and returns the success response. |
+| The profile request has an expired or missing access token | `401` with `error: invalid_session`. The app calls `POST /api/v1/auth/refresh` once, completes MFA if required, and retries the profile request. |
+| Refresh has a missing or unusable refresh token | `401` with `error: invalid_session`. Reusing a refresh token that was already rotated revokes its entire token family. The app redirects to sign-in. Disabled or unverified accounts are rejected with `403`. |
+| Sign-out | `204`. The server revokes the refresh-token family identified by a valid or previously rotated refresh credential and always clears both session cookies. Sign-out leaves already issued access JWTs valid until their `exp` claim. The default lifetime is 30 seconds from issuance (`ACCESS_TTL=PT30S`). |
+
+Before an API mutation, fetch `GET /api/v1/auth/csrf` with credentials and send its `csrf_token` in the `X-CSRF-Token` header. The API compares the header with a host-only HttpOnly cookie and requires the request's `Origin` to be on the allowlist. A rejected origin returns `403` with `error: untrusted_origin`. A missing or invalid CSRF token returns `403` with `error: invalid_csrf_token`. The email verification link remains a top-level GET with its own one-time token.
+
+Set `BROWSER_ORIGINS` to a JSON array of exact origins, with scheme and port as applicable. The same allowlist controls credentialed CORS and API mutations. In production, configure the HTTPS origin explicitly. Cookie authentication also applies to clients outside the web app. [Local settings example](.env.example)
 
 ## Tests
 
