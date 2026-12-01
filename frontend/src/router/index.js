@@ -1,5 +1,7 @@
 import { createRouter, createWebHistory } from 'vue-router'
 
+import { getMe, refreshSession } from '@/api/auth.js'
+import ConfirmEmailView from '@/views/auth/ConfirmEmailView.vue'
 import ConfirmResetPasswordView from '@/views/auth/ConfirmResetPasswordView.vue'
 import LoginView from '@/views/auth/LoginView.vue'
 import MeView from '@/views/MeView.vue'
@@ -7,9 +9,15 @@ import RegisterView from '@/views/auth/RegisterView.vue'
 import ResetPasswordView from '@/views/auth/ResetPasswordView.vue'
 
 const routes = [
-    { path: '/login', component: LoginView },
-    { path: '/me', component: MeView },
+    { path: '/login', name: 'login', component: LoginView },
+    {
+        path: '/me',
+        component: MeView,
+        meta: { requiresAuth: true },
+        props: route => ({ profile: route.meta.profile, sessionError: route.meta.sessionError }),
+    },
     { path: '/register', component: RegisterView },
+    { path: '/confirm-email', component: ConfirmEmailView },
     { path: '/reset-password', component: ResetPasswordView },
     { path: '/reset-password/confirm', component: ConfirmResetPasswordView },
     {
@@ -21,6 +29,51 @@ const routes = [
 const router = createRouter({
     history: createWebHistory(),
     routes,
+})
+
+async function checkSession(signal) {
+    try {
+        return { profile: await getMe(signal) }
+    } catch (error) {
+        if (error.code !== 'invalid_session' || signal.aborted) throw error
+    }
+
+    const result = await refreshSession()
+    signal.throwIfAborted()
+    if (result.challenge_token) {
+        return { refreshChallenge: result.challenge_token }
+    }
+    return { profile: await getMe(signal) }
+}
+
+let sessionCheck
+
+router.beforeEach(async to => {
+    sessionCheck?.abort()
+    if (!to.meta.requiresAuth) return
+
+    const controller = new AbortController()
+    sessionCheck = controller
+    const { signal } = controller
+    const signIn = { name: 'login', replace: true }
+    try {
+        const session = await checkSession(signal)
+        if (signal.aborted) return false
+        if (session.refreshChallenge) {
+            // The sign-in view reads this from redirectedFrom, outside the URL and history state.
+            to.meta.refreshChallenge = session.refreshChallenge
+            return signIn
+        }
+        to.meta.profile = session.profile
+    } catch (error) {
+        if (signal.aborted) return false
+        if (error.status === 401 || error.code === 'account_disabled' || (error.status === 403 && !error.code)) {
+            return signIn
+        }
+        to.meta.sessionError = error.message
+    } finally {
+        if (sessionCheck === controller) sessionCheck = undefined
+    }
 })
 
 export default router

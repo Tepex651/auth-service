@@ -46,6 +46,27 @@ async def test_registration_confirmation_login_and_profile(api_client, mailbox, 
     assert replay.json()["error"] == "challenge_already_consumed"
 
 
+async def test_email_confirmation_link_opens_the_frontend_and_api_returns_no_store(
+    api_client, mailbox, registration_payload
+):
+    assert (await api_client.post(REGISTER_URL, json=registration_payload)).status_code == 202
+    link = urlsplit(mailbox.messages[0].get_content().strip().split()[-1])
+    assert link.path == "/confirm-email"
+    token = parse_qs(link.query)["token"][0]
+    headers = {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+    confirmed = await api_client.get("/api/v1/auth/confirm-email", params={"token": token}, headers=headers)
+    assert confirmed.status_code == 201
+    assert "location" not in confirmed.headers
+    assert "vary" not in confirmed.headers
+    assert confirmed.headers["cache-control"] == "no-store"
+    assert not confirmed.headers.get_list("set-cookie")
+    assert (await api_client.post("/api/v1/auth/login", json=credentials(registration_payload))).status_code == 200
+
+    reused = await api_client.get("/api/v1/auth/confirm-email", params={"token": token}, headers=headers)
+    assert reused.status_code == 400
+    assert reused.json()["error"] == "challenge_already_consumed"
+
+
 async def test_registration_cannot_assign_privileges_from_request(api_client, email_token, registration_payload):
     payload = dict(
         registration_payload,

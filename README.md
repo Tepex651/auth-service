@@ -45,6 +45,11 @@ All paths below use the `/api/v1` prefix.
 | Request and confirm a password reset | `POST /auth/reset-password`, `POST /auth/reset-password/confirm` |
 | Read the current profile or change its password | `GET /users/me`, `POST /users/me/password` |
 
+After sign-up, the web app asks the user to check their email. The link opens `/confirm-email`
+in the web app, which calls `GET /api/v1/auth/confirm-email` with the one-time token. The API returns
+`201` with `Cache-Control: no-store` when it confirms the address. Vue Router opens sign-in and
+displays the outcome.
+
 To confirm a password reset, send JSON with `token`, `new_password`, and `confirm_password` to
 `POST /api/v1/auth/reset-password/confirm`. A successful reset returns `200` with a JSON
 `message` and the user can sign in with the new password.
@@ -61,7 +66,11 @@ The web app and `/api/v1` share an origin through nginx. Clients send credential
 | Refresh has a missing or unusable refresh token | `401` with `error: invalid_session`. Reusing a refresh token that was already rotated revokes its entire token family. The app redirects to sign-in. Disabled or unverified accounts are rejected with `403`. |
 | Sign-out | `204`. The server revokes the refresh-token family identified by a valid or previously rotated refresh credential and always clears both session cookies. Sign-out leaves already issued access JWTs valid until their `exp` claim. The default lifetime is 30 seconds from issuance (`ACCESS_TTL=PT30S`). |
 
-Before an API mutation, fetch `GET /api/v1/auth/csrf` with credentials and send its `csrf_token` in the `X-CSRF-Token` header. The API compares the header with a host-only HttpOnly cookie and requires the request's `Origin` to be on the allowlist. A rejected origin returns `403` with `error: untrusted_origin`. A missing or invalid CSRF token returns `403` with `error: invalid_csrf_token`. The email verification link remains a top-level GET with its own one-time token.
+Vue Router checks the session before opening a route marked `requiresAuth`. If the session cannot
+be restored or refresh requires MFA, the router opens sign-in and returns to the protected route
+after authentication.
+
+Before an API mutation request, fetch `GET /api/v1/auth/csrf` with credentials and send its `csrf_token` in the `X-CSRF-Token` header. The API compares the header with a host-only HttpOnly cookie and requires the request's `Origin` to be on the allowlist. A rejected origin returns `403` with `error: untrusted_origin`. A missing or invalid CSRF token returns `403` with `error: invalid_csrf_token`.
 
 Set `BROWSER_ORIGINS` to a JSON array of exact origins, with scheme and port as applicable. The same allowlist controls credentialed CORS and API mutations. In production, configure the HTTPS origin explicitly. Cookie authentication also applies to clients outside the web app. [Local settings example](.env.example)
 

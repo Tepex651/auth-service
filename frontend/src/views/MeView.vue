@@ -1,58 +1,25 @@
 <script setup>
-    import { onMounted, onUnmounted, ref } from 'vue'
-    import { useRouter } from 'vue-router'
-    import { changePassword, getMe, logout, refreshSession, setRefreshChallenge } from '@/api/auth.js'
+    import { onUnmounted, ref } from 'vue'
+    import { useRoute, useRouter } from 'vue-router'
+    import { changePassword, logout } from '@/api/auth.js'
     import AuthLayout from '@/components/AuthLayout.vue'
 
+    defineProps({
+        profile: { type: Object, default: null },
+        sessionError: { type: String, default: '' },
+    })
+
     const router = useRouter()
-    const profile = ref(null)
+    const route = useRoute()
     const errorMessage = ref('')
     const signingOut = ref(false)
-    const request = new AbortController()
+    let unmounted = false
     const currentPassword = ref('')
     const newPassword = ref('')
     const confirmPassword = ref('')
     const changingPassword = ref(false)
     const passwordError = ref('')
     const passwordSuccess = ref('')
-
-    async function restoreSession() {
-        const restored = await refreshSession()
-        if (request.signal.aborted) return false
-        if (restored.challenge_token) {
-            setRefreshChallenge(restored.challenge_token)
-            await router.replace('/login')
-            return false
-        }
-        return true
-    }
-
-    async function loadProfile() {
-        try {
-            profile.value = await getMe(request.signal)
-        } catch (error) {
-            if (error.status !== 401 || request.signal.aborted) throw error
-
-            if (await restoreSession()) {
-                profile.value = await getMe(request.signal)
-            }
-        }
-    }
-
-    onMounted(async () => {
-        try {
-            await loadProfile()
-        } catch (error) {
-            if (request.signal.aborted) return
-
-            if (error.status === 401 || error.code === 'account_disabled') {
-                await router.replace('/login')
-                return
-            }
-
-            errorMessage.value = error.message
-        }
-    })
 
     async function submitPasswordChange() {
         if (changingPassword.value || signingOut.value) return
@@ -71,8 +38,11 @@
             try {
                 result = await submit()
             } catch (error) {
-                if (error.code !== 'invalid_session' || request.signal.aborted) throw error
-                if (!(await restoreSession())) return
+                if (error.code !== 'invalid_session') throw error
+                if (unmounted) return
+                // Re-enter the guard even when the current URL stays the same.
+                const failure = await router.replace({ path: route.path, query: route.query, hash: route.hash, force: true })
+                if (failure || unmounted || !route.meta.profile) return
                 result = await submit()
             }
             currentPassword.value = ''
@@ -80,11 +50,6 @@
             confirmPassword.value = ''
             passwordSuccess.value = result.message
         } catch (error) {
-            if (request.signal.aborted) return
-            if (error.code === 'invalid_session' || error.code === 'account_disabled') {
-                await router.replace('/login')
-                return
-            }
             passwordError.value = error.message
         } finally {
             changingPassword.value = false
@@ -104,7 +69,7 @@
         }
     }
 
-    onUnmounted(() => request.abort())
+    onUnmounted(() => { unmounted = true })
 </script>
 
 <template>
@@ -167,8 +132,7 @@
       </form>
       <button type="button" :disabled="signingOut || changingPassword" @click="signOut">Sign out</button>
     </template>
-    <p v-if="errorMessage" class="form-error" role="alert">{{ errorMessage }}</p>
-    <p v-else-if="!profile" role="status">Loading profile…</p>
+    <p v-if="errorMessage || sessionError" class="form-error" role="alert">{{ errorMessage || sessionError }}</p>
   </AuthLayout>
 </template>
 

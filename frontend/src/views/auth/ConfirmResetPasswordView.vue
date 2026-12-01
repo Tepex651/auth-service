@@ -1,10 +1,10 @@
 <script setup>
     import { computed, ref } from 'vue'
     import { useRoute } from 'vue-router'
-    import { confirmResetPassword } from '@/api/auth.js'
+    import { confirmResetPassword, isChallengeToken } from '@/api/auth.js'
+    import AuthFeedback from '@/components/AuthFeedback.vue'
     import AuthLayout from '@/components/AuthLayout.vue'
 
-    const RESET_TOKEN_PATTERN = /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/
     const INVALID_LINK_ERRORS = new Set([
         'challenge_not_found',
         'challenge_already_consumed',
@@ -17,7 +17,7 @@
     const route = useRoute()
     const token = computed(() => {
         const value = route.query.token
-        return typeof value === 'string' && RESET_TOKEN_PATTERN.test(value) ? value : null
+        return isChallengeToken(value) ? value : null
     })
 
     const newPassword = ref('')
@@ -65,26 +65,23 @@
 
 <template>
   <AuthLayout>
-    <template v-if="successMessage">
-      <header class="auth-header">
-        <h1>Password updated</h1>
-        <p role="status">{{ successMessage }}</p>
-      </header>
-      <footer class="auth-footer">
+    <AuthFeedback v-if="successMessage" title="Password updated" :message="successMessage">
+      <template #actions>
         <RouterLink to="/login">Sign in</RouterLink>
-      </footer>
-    </template>
+      </template>
+    </AuthFeedback>
 
-    <template v-else-if="invalidLink">
-      <header class="auth-header">
-        <h1>Reset password</h1>
-        <p role="alert">This password reset link is missing, invalid, or expired.</p>
-      </header>
-      <footer class="auth-footer">
+    <AuthFeedback
+      v-else-if="invalidLink"
+      title="Reset password"
+      message="This password reset link is missing, invalid, or expired."
+      error
+    >
+      <template #actions>
         <RouterLink to="/reset-password">Request a new link</RouterLink>
         <RouterLink to="/login">Back to sign in</RouterLink>
-      </footer>
-    </template>
+      </template>
+    </AuthFeedback>
 
     <template v-else>
       <header class="auth-header">
@@ -117,7 +114,7 @@
           />
         </div>
 
-        <p v-if="errorMessage" class="form-error" role="alert">{{ errorMessage }}</p>
+        <AuthFeedback v-if="errorMessage" :message="errorMessage" error />
         <button type="submit" :disabled="isLoading">
           {{ isLoading ? 'Resetting password…' : 'Reset password' }}
         </button>

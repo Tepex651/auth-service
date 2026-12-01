@@ -63,6 +63,7 @@ async def account(client, mail_link):
     assert registered.json()["email"] == payload["email"]
 
     link = await mail_link(payload["email"], "Verify your email address")
-    confirmed = await client.get(link.path, params=link.query)
+    assert link.path == "/confirm-email"
+    confirmed = await client.get("/api/v1/auth/confirm-email", params=link.query)
     assert confirmed.status_code == 201, confirmed.text
     return payload

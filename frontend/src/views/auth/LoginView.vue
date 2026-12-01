@@ -1,13 +1,15 @@
 <script setup>
     import { nextTick, onMounted, ref } from 'vue'
-    import { useRouter } from 'vue-router'
-    import { login, takeRefreshChallenge, verifyMfa } from '@/api/auth.js'
+    import { useRoute, useRouter } from 'vue-router'
+    import { login, verifyMfa } from '@/api/auth.js'
     import AuthLayout from '@/components/AuthLayout.vue'
+    import AuthFeedback from '@/components/AuthFeedback.vue'
 
     const router = useRouter()
+    const route = useRoute()
     const email = ref('')
     const password = ref('')
-    const challengeToken = ref(takeRefreshChallenge() ?? null)
+    const challengeToken = ref(route.redirectedFrom?.meta.refreshChallenge ?? null)
     const code = ref('')
     const codeInput = ref(null)
 
@@ -39,7 +41,10 @@
 
             challengeToken.value = null
             code.value = ''
-            await router.replace('/me')
+            const destination = route.redirectedFrom
+            await router.replace(destination?.meta.requiresAuth
+                ? { path: destination.path, query: destination.query, hash: destination.hash }
+                : '/me')
         } catch (error) {
             if (challengeToken.value && (error.status === 401 || error.code === 'account_disabled')) {
                 backToSignIn()
@@ -69,6 +74,16 @@
         <p>Sign in to your account</p>
       </template>
     </header>
+
+    <AuthFeedback
+      v-if="!challengeToken && route.query.email_confirmation === 'success'"
+      message="Email verified. You can now sign in."
+    />
+    <AuthFeedback
+      v-else-if="!challengeToken && route.query.email_confirmation === 'invalid'"
+      message="This email verification link is invalid, expired, or already used."
+      error
+    />
 
     <form class="auth-form" @submit.prevent="handleSubmit">
       <div v-if="challengeToken" class="form-field">
@@ -109,9 +124,7 @@
         </div>
       </template>
 
-      <p v-if="errorMessage" class="form-error" role="alert">
-        {{ errorMessage }}
-      </p>
+      <AuthFeedback v-if="errorMessage" :message="errorMessage" error />
 
       <button type="submit" :disabled="isLoading">
         {{ challengeToken ? 'Verify code' : 'Login' }}

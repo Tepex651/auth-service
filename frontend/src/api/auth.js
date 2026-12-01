@@ -1,9 +1,9 @@
 const AUTH = '/api/v1/auth'
 const ME = '/api/v1/users/me'
+const CHALLENGE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/
 
 let csrfRequest
 let refreshRequest
-let pendingRefreshChallenge
 
 async function request(path, options = {}) {
     const response = await fetch(path, { ...options, credentials: 'include' })
@@ -94,18 +94,20 @@ export function logout() {
     return withSessionLock(() => post(`${AUTH}/logout`))
 }
 
-export function setRefreshChallenge(token) {
-    pendingRefreshChallenge = token
-}
-
-export function takeRefreshChallenge() {
-    const token = pendingRefreshChallenge
-    pendingRefreshChallenge = undefined
-    return token
-}
-
 export function register(email, password, username) {
     return postJson(`${AUTH}/register`, { email, password, username })
+}
+
+export function isChallengeToken(value) {
+    return typeof value === 'string' && CHALLENGE_TOKEN_PATTERN.test(value)
+}
+
+export function confirmEmail(token, signal) {
+    return request(`${AUTH}/confirm-email?${new URLSearchParams({ token })}`, {
+        signal,
+        cache: 'no-store',
+        referrerPolicy: 'no-referrer',
+    })
 }
 
 export function initResetPassword(email) {

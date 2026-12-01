@@ -28,6 +28,6 @@ class EmailNotification:
         message = self._build_message(
             subject="Verify your email address",
             to=to,
-            body=f"Click the link to verify your email: http://auth.localhost/api/v1/auth/confirm-email?token={token}",
+            body=f"Click the link to verify your email: http://auth.localhost/confirm-email?token={token}",
         )
         await self.email_client.send(message)
