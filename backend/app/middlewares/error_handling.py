@@ -1,84 +1,53 @@
 import logging
-import traceback
-from collections.abc import MutableMapping
-from typing import Any
 
-from fastapi.responses import JSONResponse
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from app.api.exceptions import build_error_response
 from app.exceptions.base import DomainException
 
 logger = logging.getLogger(__name__)
 
 
 class ErrorHandlingMiddleware:
-    def __init__(self, app: ASGIApp, debug: bool = False):
+    def __init__(self, app: ASGIApp):
         self.app = app
-        self.debug = debug
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send):
         if scope["type"] != "http":
             await self.app(scope, receive, send)
             return
 
-        async def wrapped_send(message: MutableMapping[str, Any]):
+        response_started = False
+
+        async def wrapped_send(message: Message):
+            nonlocal response_started
+            if message["type"] == "http.response.start":
+                response_started = True
             await send(message)
 
         try:
             await self.app(scope, receive, wrapped_send)
-
-        except DomainException as e:
-            logger.warning(f"{type(e).__name__}: {e.get_message()} | path={scope.get('path', '')}")
-            response = self._create_error_response(
-                status_code=e.http_status,
-                error_type=e.error_type,
-                message=e.get_message(),
-                scope=scope,
-                exception=e,
+        except DomainException as exc:
+            if response_started:
+                raise
+            logger.warning("%s | path=%s", exc.error_type, scope.get("path", ""))
+            response = build_error_response(
+                status_code=exc.http_status, error_type=exc.error_type, message=exc.get_message()
             )
-            await response(scope, receive, send)
-
-        except ValueError as e:
-            logger.warning(f"Validation error: {e}")
-            response = self._create_error_response(
-                status_code=400,
-                error_type="validation_error",
-                message=str(e),
-                scope=scope,
+        except ValueError:
+            if response_started:
+                raise
+            logger.warning("Invalid request data", exc_info=True)
+            response = build_error_response(
+                status_code=400, error_type="validation_error", message="Invalid request data"
             )
-            await response(scope, receive, send)
-
-        except Exception as e:  # noqa: BLE001
-            logger.error(f"Unhandled exception: {e}\n{traceback.format_exc()}")
-            response = self._create_error_response(
-                status_code=500,
-                error_type="internal_error",
-                message="An unexpected error occurred",
-                scope=scope,
-                exception=e,
+        except Exception:
+            if response_started:
+                raise
+            logger.exception("Unhandled request error")
+            response = build_error_response(
+                status_code=500, error_type="internal_error", message="An unexpected error occurred"
             )
-            await response(scope, receive, send)
-
-    def _create_error_response(
-        self,
-        status_code: int,
-        error_type: str,
-        message: str,
-        scope: Scope,
-        exception: Exception | None = None,
-    ) -> JSONResponse:
-        error_body: dict[str, Any] = {
-            "error": {
-                "type": error_type,
-                "message": message,
-                "path": scope.get("path", ""),
-            }
-        }
-
-        if self.debug and exception:
-            error_body["error"]["debug"] = {
-                "exception_type": type(exception).__name__,
-                "traceback": traceback.format_exc(),
-            }
-
-        return JSONResponse(status_code=status_code, content=error_body)
+        else:
+            return
+        await response(scope, receive, send)

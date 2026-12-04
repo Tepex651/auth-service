@@ -13,11 +13,7 @@ def test_domain_exception_is_handled(client):
     response = client.get("/domain-error")
 
     assert response.status_code == 404
-    data = response.json()
-
-    assert data["error"]["type"] == "user_not_found"
-    assert data["error"]["message"] == "User with this ID was not found"
-    assert data["error"]["path"] == "/domain-error"
+    assert response.json() == {"error": "user_not_found", "message": "User with this ID was not found"}
 
 
 def test_value_error_is_converted_to_validation_error(client):
@@ -25,10 +21,7 @@ def test_value_error_is_converted_to_validation_error(client):
     response = client.get("/value-error")
 
     assert response.status_code == 400
-    data = response.json()
-
-    assert data["error"]["type"] == "validation_error"
-    assert "Invalid input data" in data["error"]["message"]
+    assert response.json() == {"error": "validation_error", "message": "Invalid request data"}
 
 
 @patch("app.middlewares.error_handling.logger")
@@ -37,19 +30,5 @@ def test_unexpected_error_returns_500_and_is_logged(mock_logger, client):
     response = client.get("/unexpected-error")
 
     assert response.status_code == 500
-    data = response.json()
-
-    assert data["error"]["type"] == "internal_error"
-    assert data["error"]["message"] == "An unexpected error occurred"
-
-    mock_logger.error.assert_called_once()
-
-
-def test_debug_mode_includes_traceback(debug_client):
-    """In debug mode, unexpected errors should include traceback"""
-    response = debug_client.get("/unexpected-error")
-    data = response.json()
-
-    assert response.status_code == 500
-    assert "debug" in data["error"]
-    assert data["error"]["debug"]["exception_type"] == "RuntimeError"
+    assert response.json() == {"error": "internal_error", "message": "An unexpected error occurred"}
+    mock_logger.exception.assert_called_once()

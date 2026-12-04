@@ -1,9 +1,15 @@
 import uvicorn
 from fastapi import APIRouter, Depends, FastAPI
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exceptions import RequestValidationError
+from starlette.exceptions import HTTPException
 
 from app.api.browser_security import BrowserSecurity
-from app.api.exceptions import domain_exception_handler
+from app.api.exceptions import (
+    ErrorResponse,
+    domain_exception_handler,
+    http_exception_handler,
+    request_validation_exception_handler,
+)
 from app.api.session_cookies import SessionCookies
 from app.api.v1.routers.auth import create_auth_router
 from app.api.v1.routers.me import create_me_router
@@ -13,6 +19,7 @@ from app.bootstrap import bootstrap_app
 from app.containers.enums import Environment, LogLevel
 from app.db.session import init_db
 from app.exceptions.base import DomainException
+from app.middlewares.cors import APICORSMiddleware
 from app.middlewares.error_handling import ErrorHandlingMiddleware
 from app.middlewares.logging import RequestLoggingMiddleware
 from app.middlewares.request_validation import RequestValidationMiddleware
@@ -40,7 +47,11 @@ def _setup_core(app: FastAPI, settings: Settings) -> None:
 
 
 def _setup_routers(app: FastAPI, session_cookies: SessionCookies, browser_security: BrowserSecurity) -> None:
-    api_router = APIRouter(prefix="/api", dependencies=[Depends(browser_security.protect)])
+    api_router = APIRouter(
+        prefix="/api",
+        dependencies=[Depends(browser_security.protect)],
+        responses={"default": {"model": ErrorResponse, "description": "API error"}},
+    )
     api_router.get("/v1/auth/csrf", tags=["authentication"])(browser_security.issue_token)
 
     api_router.include_router(create_auth_router(session_cookies))
@@ -53,15 +64,17 @@ def _setup_routers(app: FastAPI, session_cookies: SessionCookies, browser_securi
 
 def _setup_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(DomainException, domain_exception_handler)
+    app.add_exception_handler(HTTPException, http_exception_handler)
+    app.add_exception_handler(RequestValidationError, request_validation_exception_handler)
 
 
 def _setup_middlewares(app: FastAPI, settings: Settings) -> None:
     app.add_middleware(SecurityHeadersMiddleware, include_csp=True)
-    app.add_middleware(ErrorHandlingMiddleware, debug=settings.app.log_level == LogLevel.DEBUG)
+    app.add_middleware(ErrorHandlingMiddleware)
     app.add_middleware(RequestLoggingMiddleware, log_request_body=settings.app.log_level == LogLevel.DEBUG)
     app.add_middleware(RequestValidationMiddleware, max_body_size=1024 * 1024)
     app.add_middleware(
-        CORSMiddleware,
+        APICORSMiddleware,
         allow_origins=settings.app.allowed_browser_origins,
         allow_credentials=True,
         allow_methods=["*"],

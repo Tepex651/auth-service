@@ -29,7 +29,7 @@ def test_missing_required_header(validation_client):
     )
 
     assert response.status_code == 400
-    assert "Missing required header" in response.json()["error"]
+    assert response.json() == {"error": "missing_required_header", "message": "Missing required header: x-request-id"}
 
 
 def test_unsupported_content_type(validation_client):
@@ -43,4 +43,11 @@ def test_unsupported_content_type(validation_client):
     )
 
     assert response.status_code == 415
-    assert "Unsupported content type" in response.json()["error"]
+    assert response.json() == {"error": "unsupported_media_type", "message": "Unsupported content type: text/plain"}
+
+
+def test_large_request_body(validation_client):
+    response = validation_client.post("/post", headers={"x-request-id": "123"}, json={"a": "long value"})
+
+    assert response.status_code == 413
+    assert response.json() == {"error": "content_too_large", "message": "Request body too large"}

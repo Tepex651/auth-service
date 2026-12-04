@@ -53,6 +53,10 @@ To confirm a password reset, send JSON with `token`, `new_password`, and `confir
 `POST /api/v1/auth/reset-password/confirm`. A successful reset returns `200` with a JSON
 `message` and the user can sign in with the new password.
 
+API errors include an `error` code and a human-readable `message`. Validation errors also
+include `details` with messages and field names where applicable. Clients use the HTTP status
+and error code to decide how to handle a failure.
+
 Nginx serves `/confirm-email` and `/reset-password/confirm` with `Referrer-Policy: no-referrer`
 so requests from these pages omit the `Referer` header.
 

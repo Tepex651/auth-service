@@ -74,6 +74,8 @@ async def test_me_rejects_invalid_sessions(
     assert not response.headers.get_list("set-cookie")
     if status == 401:
         assert response.json()["error"] == "invalid_session"
+    else:
+        assert response.json()["error"] == "forbidden"
     if method == "POST" and state != "deleted":
         # Confirm through HTTP that a rejected password request didn't change
         # credentials. Restore only fixture-arranged account restrictions.

@@ -1,7 +1,7 @@
-import json
-
 from fastapi import status
 from starlette.datastructures import MutableHeaders
+
+from app.api.exceptions import build_error_response
 
 
 class RequestValidationMiddleware:
@@ -49,40 +49,44 @@ class RequestValidationMiddleware:
         if method not in ["POST", "PUT", "PATCH"]:
             return await self.app(scope, receive, send)
 
+        async def send_error(status_code: int, code: str, message: str) -> None:
+            response = build_error_response(status_code=status_code, error_type=code, message=message)
+            await response(scope, receive, send)
+
         # Check required headers
         headers = MutableHeaders(raw=scope["headers"])
         headers = {k.lower(): v for k, v in headers.items()}
 
         missing_headers = self.required_headers - headers.keys()
         if missing_headers:
-            return await self._send_json(
-                send, status.HTTP_400_BAD_REQUEST, {"error": f"Missing required header: {missing_headers}"}
+            return await send_error(
+                status.HTTP_400_BAD_REQUEST,
+                "missing_required_header",
+                f"Missing required header: {', '.join(sorted(missing_headers))}",
             )
         # Check Content-Type for requests with body
         content_type = headers.get("content-type", "")
         content_type_base = content_type.split(";")[0].strip()
 
         if content_type_base and content_type_base not in self.allowed_content_types:
-            return await self._send_json(
-                send,
+            return await send_error(
                 status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
-                {"error": f"Unsupported content type: {content_type_base}"},
+                "unsupported_media_type",
+                f"Unsupported content type: {content_type_base}",
             )
 
         content_length = headers.get("content-length")
         if content_length:
             try:
                 if int(content_length) > self.max_body_size:
-                    return await self._send_json(
-                        send,
-                        status.HTTP_413_CONTENT_TOO_LARGE,
-                        {"error": "Request body too large"},
+                    return await send_error(
+                        status.HTTP_413_CONTENT_TOO_LARGE, "content_too_large", "Request body too large"
                     )
             except ValueError:
-                return await self._send_json(
-                    send,
+                return await send_error(
                     status.HTTP_400_BAD_REQUEST,
-                    {"error": "Invalid Content-Length header"},
+                    "invalid_content_length",
+                    "Invalid Content-Length header",
                 )
 
         received_size = 0
@@ -104,32 +108,7 @@ class RequestValidationMiddleware:
         try:
             await self.app(scope, receive_wrapper, send)
         except RequestTooLargeError:
-            await self._send_json(
-                send,
-                status.HTTP_413_CONTENT_TOO_LARGE,
-                {"error": "Request body too large"},
-            )
-
-    async def _send_json(self, send, status: int, content: dict):
-        body = json.dumps(content).encode()
-
-        await send(
-            {
-                "type": "http.response.start",
-                "status": status,
-                "headers": [
-                    (b"content-type", b"application/json"),
-                    (b"content-length", str(len(body)).encode()),
-                ],
-            }
-        )
-
-        await send(
-            {
-                "type": "http.response.body",
-                "body": body,
-            }
-        )
+            await send_error(status.HTTP_413_CONTENT_TOO_LARGE, "content_too_large", "Request body too large")
 
 
 class RequestTooLargeError(Exception):

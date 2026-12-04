@@ -20,6 +20,23 @@ def credentials(payload):
     return {"email": payload["email"], "password": payload["password"]}
 
 
+async def test_framework_errors_use_the_api_error_contract(api_client):
+    unknown = await api_client.get("/api/v1/unknown")
+    assert unknown.status_code == 404
+    assert unknown.json() == {"error": "not_found", "message": "Not Found"}
+
+    wrong_method = await api_client.get(REGISTER_URL)
+    assert wrong_method.status_code == 405
+    assert wrong_method.headers["allow"] == "POST"
+    assert wrong_method.json() == {"error": "method_not_allowed", "message": "Method Not Allowed"}
+
+    openapi = (await api_client.get("/openapi.json")).json()
+    responses = openapi["paths"][REGISTER_URL]["post"]["responses"]
+    assert responses["default"]["content"]["application/json"]["schema"] == {
+        "$ref": "#/components/schemas/ErrorResponse"
+    }
+
+
 async def test_registration_confirmation_login_and_profile(api_client, mailbox, email_token, registration_payload):
     response = await api_client.post(REGISTER_URL, json=registration_payload)
     assert response.status_code == 202
@@ -454,7 +471,14 @@ async def test_password_reset_requires_a_well_formed_token(api_client, token):
         body["token"] = token
     response = await api_client.post("/api/v1/auth/reset-password/confirm", json=body)
     assert response.status_code == 422
-    assert response.json()["detail"][0]["loc"] == ["body", "token"]
+    error = response.json()
+    assert error["error"] == "validation_error"
+    assert error["message"] == "Check the submitted values."
+    assert len(error["details"]) == 1
+    detail = error["details"][0]
+    assert detail["field"] == "token"
+    assert detail["message"]
+    assert set(detail) == {"field", "message"}
 
 
 async def test_password_reset_rejects_an_unknown_token(api_client):
@@ -544,6 +568,10 @@ async def test_reset_rejection_preserves_old_credentials(api_client, account_fac
         await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
     ).status_code == 200
     if case == "mismatch":
+        error = response.json()
+        assert error["error"] == "validation_error"
+        assert error["details"] == [{"message": "Value error, Passwords don't match"}]
+        assert all(value not in response.text for value in body.values())
         body["confirm_password"] = body["new_password"]
         assert (await api_client.post("/api/v1/auth/reset-password/confirm", json=body)).status_code == 200
     else:

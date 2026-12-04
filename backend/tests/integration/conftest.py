@@ -40,14 +40,14 @@ def base_app():
 def app_factory(base_app):
     def _create_app(
         *,
-        error_debug: bool | None = None,
+        error_handling: bool = False,
         include_csp: bool | None = None,
         request_validation: dict | None = None,
     ):
         app = base_app
 
-        if error_debug is not None:
-            app.add_middleware(ErrorHandlingMiddleware, debug=error_debug)
+        if error_handling:
+            app.add_middleware(ErrorHandlingMiddleware)
 
         if include_csp is not None:
             app.add_middleware(SecurityHeadersMiddleware, include_csp=include_csp)
@@ -62,9 +62,4 @@ def app_factory(base_app):
 
 @pytest.fixture
 def client(app_factory):
-    return TestClient(app_factory(error_debug=False))
-
-
-@pytest.fixture
-def debug_client(app_factory):
-    return TestClient(app_factory(error_debug=True))
+    return TestClient(app_factory(error_handling=True))

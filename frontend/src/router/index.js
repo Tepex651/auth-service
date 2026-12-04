@@ -67,7 +67,8 @@ router.beforeEach(async to => {
         to.meta.profile = session.profile
     } catch (error) {
         if (signal.aborted) return false
-        if (error.status === 401 || error.code === 'account_disabled' || (error.status === 403 && !error.code)) {
+        if (error.status === 401 || error.code === 'account_disabled'
+            || (error.status === 403 && (!error.code || error.code === 'forbidden'))) {
             return signIn
         }
         to.meta.sessionError = error.message

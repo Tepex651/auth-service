@@ -5,21 +5,26 @@ const CHALLENGE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/
 let csrfRequest
 let refreshRequest
 
+class ApiError extends Error {
+    constructor(status, data) {
+        const details = Array.isArray(data?.details)
+            ? data.details.filter(detail => typeof detail?.message === 'string')
+            : []
+        const message = typeof data?.message === 'string' ? data.message : 'Something went wrong'
+        super(details.length ? details.map(detail => detail.message).join(', ') : message)
+        this.name = 'ApiError'
+        this.status = status
+        this.code = typeof data?.error === 'string' ? data.error : undefined
+        this.details = details
+    }
+}
+
 async function request(path, options = {}) {
     const response = await fetch(path, { ...options, credentials: 'include' })
     const data = await response.json().catch(() => null)
 
     if (!response.ok) {
-        const detail = data?.detail
-        let message = typeof data?.message === 'string' ? data.message : 'Something went wrong'
-
-        if (typeof detail === 'string') {
-            message = detail
-        } else if (Array.isArray(detail)) {
-            message = detail.map(error => error.msg).join(', ')
-        }
-
-        throw Object.assign(new Error(message), { status: response.status, code: data?.error })
+        throw new ApiError(response.status, data)
     }
 
     return data

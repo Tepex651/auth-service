@@ -88,6 +88,8 @@ async def test_cors_uses_configured_origins(api_client, registration_payload):
         )
         assert preflight.status_code == status
         assert preflight.headers.get("access-control-allow-origin") == (origin if status == 200 else None)
+        if status == 400:
+            assert preflight.json() == {"error": "cors_preflight_rejected", "message": "Disallowed CORS origin"}
 
     allowed = await api_client.post(path, headers={"Origin": trusted}, json=registration_payload)
     assert allowed.status_code == 202
