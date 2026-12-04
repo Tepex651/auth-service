@@ -103,11 +103,7 @@ export function isChallengeToken(value) {
 }
 
 export function confirmEmail(token, signal) {
-    return request(`${AUTH}/confirm-email?${new URLSearchParams({ token })}`, {
-        signal,
-        cache: 'no-store',
-        referrerPolicy: 'no-referrer',
-    })
+    return request(`${AUTH}/confirm-email?${new URLSearchParams({ token })}`, { signal })
 }
 
 export function initResetPassword(email) {

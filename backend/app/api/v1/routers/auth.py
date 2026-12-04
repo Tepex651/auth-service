@@ -134,10 +134,8 @@ def create_auth_router(session_cookies: SessionCookies) -> APIRouter:
     async def confirm_email(
         query: Annotated[ResetPasswordQuery, Depends()],
         auth_service: Annotated[AuthService, Depends(get_auth_service)],
-        response: Response,
     ):
         await auth_service.confirm_email(token=query.token)
-        response.headers["Cache-Control"] = "no-store"
 
     @router.post("/mfa/enable", response_model=MFAEnableResponse)
     async def enable_mfa(

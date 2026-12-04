@@ -47,12 +47,14 @@ All paths below use the `/api/v1` prefix.
 
 After sign-up, the web app asks the user to check their email. The link opens `/confirm-email`
 in the web app, which calls `GET /api/v1/auth/confirm-email` with the one-time token. The API returns
-`201` with `Cache-Control: no-store` when it confirms the address. Vue Router opens sign-in and
-displays the outcome.
+`201` when it confirms the address. Vue Router opens sign-in and displays the outcome.
 
 To confirm a password reset, send JSON with `token`, `new_password`, and `confirm_password` to
 `POST /api/v1/auth/reset-password/confirm`. A successful reset returns `200` with a JSON
 `message` and the user can sign in with the new password.
+
+Nginx serves `/confirm-email` and `/reset-password/confirm` with `Referrer-Policy: no-referrer`
+so requests from these pages omit the `Referer` header.
 
 ### Browser authentication
 

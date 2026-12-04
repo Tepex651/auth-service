@@ -46,7 +46,7 @@ async def test_registration_confirmation_login_and_profile(api_client, mailbox, 
     assert replay.json()["error"] == "challenge_already_consumed"
 
 
-async def test_email_confirmation_link_opens_the_frontend_and_api_returns_no_store(
+async def test_email_confirmation_link_opens_the_frontend_and_api_confirms_email(
     api_client, mailbox, registration_payload
 ):
     assert (await api_client.post(REGISTER_URL, json=registration_payload)).status_code == 202
@@ -58,7 +58,6 @@ async def test_email_confirmation_link_opens_the_frontend_and_api_returns_no_sto
     assert confirmed.status_code == 201
     assert "location" not in confirmed.headers
     assert "vary" not in confirmed.headers
-    assert confirmed.headers["cache-control"] == "no-store"
     assert not confirmed.headers.get_list("set-cookie")
     assert (await api_client.post("/api/v1/auth/login", json=credentials(registration_payload))).status_code == 200
 
