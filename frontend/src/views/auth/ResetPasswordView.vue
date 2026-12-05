@@ -1,6 +1,6 @@
-<script setup>
+<script setup lang="ts">
     import { ref } from 'vue'
-    import { initResetPassword } from '@/api/auth.js'
+    import { initResetPassword } from '@/api/auth'
     import AuthFeedback from '@/components/AuthFeedback.vue'
     import AuthLayout from '@/components/AuthLayout.vue'
 
@@ -19,7 +19,7 @@
             await initResetPassword(email.value)
             isSubmitted.value = true
         } catch (error) {
-            errorMessage.value = error.message
+            errorMessage.value = (error as Error).message
         } finally {
             isLoading.value = false
         }

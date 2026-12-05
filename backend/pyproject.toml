@@ -24,7 +24,6 @@ dependencies = [
 
 [tool.pytest.ini_options]
 pythonpath = ["."]
-anyio_backend = "asyncio"
 asyncio_mode = "auto"
 markers = [
     "postgres: integration tests requiring an explicit TEST_DATABASE_URL and PostgreSQL",

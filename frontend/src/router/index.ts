@@ -1,6 +1,6 @@
-import { createRouter, createWebHistory } from 'vue-router'
+import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 
-import { getMe, refreshSession } from '@/api/auth.js'
+import { getMe, refreshSession, type ApiError, type UserProfile } from '@/api/auth'
 import ConfirmEmailView from '@/views/auth/ConfirmEmailView.vue'
 import ConfirmResetPasswordView from '@/views/auth/ConfirmResetPasswordView.vue'
 import LoginView from '@/views/auth/LoginView.vue'
@@ -8,7 +8,16 @@ import MeView from '@/views/MeView.vue'
 import RegisterView from '@/views/auth/RegisterView.vue'
 import ResetPasswordView from '@/views/auth/ResetPasswordView.vue'
 
-const routes = [
+declare module 'vue-router' {
+    interface RouteMeta {
+        requiresAuth?: boolean
+        profile?: UserProfile
+        refreshChallenge?: string
+        sessionError?: string
+    }
+}
+
+const routes: RouteRecordRaw[] = [
     { path: '/login', name: 'login', component: LoginView },
     {
         path: '/me',
@@ -31,10 +40,11 @@ const router = createRouter({
     routes,
 })
 
-async function checkSession(signal) {
+async function checkSession(signal: AbortSignal) {
     try {
         return { profile: await getMe(signal) }
-    } catch (error) {
+    } catch (cause) {
+        const error = cause as Partial<ApiError>
         if (error.code !== 'invalid_session' || signal.aborted) throw error
     }
 
@@ -46,7 +56,7 @@ async function checkSession(signal) {
     return { profile: await getMe(signal) }
 }
 
-let sessionCheck
+let sessionCheck: AbortController | undefined
 
 router.beforeEach(async to => {
     sessionCheck?.abort()
@@ -65,8 +75,9 @@ router.beforeEach(async to => {
             return signIn
         }
         to.meta.profile = session.profile
-    } catch (error) {
+    } catch (cause) {
         if (signal.aborted) return false
+        const error = cause as Partial<ApiError>
         if (error.status === 401 || error.code === 'account_disabled'
             || (error.status === 403 && (!error.code || error.code === 'forbidden'))) {
             return signIn

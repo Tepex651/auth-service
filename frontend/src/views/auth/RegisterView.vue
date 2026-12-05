@@ -1,8 +1,8 @@
-<script setup>
+<script setup lang="ts">
     import { ref } from 'vue'
     import AuthFeedback from '@/components/AuthFeedback.vue'
     import AuthLayout from '@/components/AuthLayout.vue'
-    import { register } from '@/api/auth.js'
+    import { register } from '@/api/auth'
 
     const email = ref('')
     const password = ref('')
@@ -26,7 +26,7 @@
             verificationEmail.value = result.email
             password.value = ''
         } catch (error) {
-            errorMessage.value = error.message
+            errorMessage.value = (error as Error).message
         } finally {
             isLoading.value = false
         }

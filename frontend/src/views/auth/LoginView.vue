@@ -1,7 +1,7 @@
-<script setup>
+<script setup lang="ts">
     import { nextTick, onMounted, ref } from 'vue'
     import { useRoute, useRouter } from 'vue-router'
-    import { login, verifyMfa } from '@/api/auth.js'
+    import { login, verifyMfa, type ApiError } from '@/api/auth'
     import AuthLayout from '@/components/AuthLayout.vue'
     import AuthFeedback from '@/components/AuthFeedback.vue'
 
@@ -11,7 +11,7 @@
     const password = ref('')
     const challengeToken = ref(route.redirectedFrom?.meta.refreshChallenge ?? null)
     const code = ref('')
-    const codeInput = ref(null)
+    const codeInput = ref<HTMLInputElement | null>(null)
 
     const isLoading = ref(false)
     const errorMessage = ref('')
@@ -45,7 +45,8 @@
             await router.replace(destination?.meta.requiresAuth
                 ? { path: destination.path, query: destination.query, hash: destination.hash }
                 : '/me')
-        } catch (error) {
+        } catch (cause) {
+            const error = cause as Error & Partial<ApiError>
             if (challengeToken.value && (error.status === 401 || error.code === 'account_disabled')) {
                 backToSignIn()
             }

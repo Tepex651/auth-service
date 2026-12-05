@@ -1,11 +1,11 @@
-<script setup>
-    import { onUnmounted, ref } from 'vue'
+<script setup lang="ts">
+    import { onUnmounted, ref, type PropType } from 'vue'
     import { useRoute, useRouter } from 'vue-router'
-    import { changePassword, logout } from '@/api/auth.js'
+    import { changePassword, logout, type ApiError, type UserProfile } from '@/api/auth'
     import AuthLayout from '@/components/AuthLayout.vue'
 
     defineProps({
-        profile: { type: Object, default: null },
+        profile: { type: Object as PropType<UserProfile | null>, default: null },
         sessionError: { type: String, default: '' },
     })
 
@@ -38,7 +38,7 @@
             try {
                 result = await submit()
             } catch (error) {
-                if (error.code !== 'invalid_session') throw error
+                if ((error as Partial<ApiError>).code !== 'invalid_session') throw error
                 if (unmounted) return
                 // Re-enter the guard even when the current URL stays the same.
                 const failure = await router.replace({ path: route.path, query: route.query, hash: route.hash, force: true })
@@ -50,7 +50,7 @@
             confirmPassword.value = ''
             passwordSuccess.value = result.message
         } catch (error) {
-            passwordError.value = error.message
+            passwordError.value = (error as Error).message
         } finally {
             changingPassword.value = false
         }
@@ -63,7 +63,7 @@
             await logout()
             await router.replace('/login')
         } catch (error) {
-            errorMessage.value = error.message
+            errorMessage.value = (error as Error).message
         } finally {
             signingOut.value = false
         }

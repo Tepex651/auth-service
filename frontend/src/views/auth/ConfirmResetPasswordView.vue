@@ -1,7 +1,7 @@
-<script setup>
+<script setup lang="ts">
     import { computed, ref } from 'vue'
     import { useRoute } from 'vue-router'
-    import { confirmResetPassword, isChallengeToken } from '@/api/auth.js'
+    import { confirmResetPassword, isChallengeToken, type ApiError } from '@/api/auth'
     import AuthFeedback from '@/components/AuthFeedback.vue'
     import AuthLayout from '@/components/AuthLayout.vue'
 
@@ -17,13 +17,13 @@
     const route = useRoute()
     const token = computed(() => {
         const value = route.query.token
-        return isChallengeToken(value) ? value : null
+        return typeof value === 'string' && isChallengeToken(value) ? value : null
     })
 
     const newPassword = ref('')
     const confirmPassword = ref('')
     const isLoading = ref(false)
-    const rejectedToken = ref(null)
+    const rejectedToken = ref<string | null>(null)
     const errorMessage = ref('')
     const successMessage = ref('')
     const invalidLink = computed(() => !token.value || rejectedToken.value === token.value)
@@ -50,12 +50,13 @@
             confirmPassword.value = ''
             successMessage.value = result.message
         } catch (error) {
-            if (INVALID_LINK_ERRORS.has(error.code)) {
+            const { code } = error as Partial<ApiError>
+            if (code !== undefined && INVALID_LINK_ERRORS.has(code)) {
                 rejectedToken.value = submittedToken
                 newPassword.value = ''
                 confirmPassword.value = ''
             } else {
-                errorMessage.value = error.message
+                errorMessage.value = (error as Error).message
             }
         } finally {
             isLoading.value = false
