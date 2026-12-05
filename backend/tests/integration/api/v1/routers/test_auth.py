@@ -162,6 +162,34 @@ async def test_invalid_registration_does_not_reserve_account(api_client, mailbox
     assert len(mailbox.messages) == 1
 
 
+@pytest.mark.parametrize("field", ["username", "email"])
+@pytest.mark.parametrize("length", [50, 51])
+async def test_registration_field_length_matches_database(
+    api_client, mailbox, email_token, user_payload_factory, field, length
+):
+    domain = "@example.com"
+    value = "я" * length if field == "username" else "a" * (length - len(domain)) + domain
+    payload = user_payload_factory(**{field: value})
+
+    response = await api_client.post(REGISTER_URL, json=payload)
+
+    if length == 51:
+        assert response.status_code == 422, response.text
+        error = response.json()
+        assert error["error"] == "validation_error"
+        assert [detail["field"] for detail in error["details"]] == [field]
+        assert mailbox.messages == []
+        return
+
+    assert response.status_code == 202, response.text
+    token = email_token(payload["email"], "Verify your email address")
+    assert (await api_client.get("/api/v1/auth/confirm-email", params={"token": token})).status_code == 201
+    assert (await api_client.post("/api/v1/auth/login", json=credentials(payload))).status_code == 200
+    profile = await api_client.get("/api/v1/users/me")
+    assert profile.status_code == 200
+    assert profile.json()[field] == value
+
+
 @pytest.mark.parametrize(
     ("password", "reason"),
     [

@@ -3,16 +3,16 @@ from typing import Annotated, Literal, Self
 from pydantic import AfterValidator, EmailStr, Field, SecretStr, model_validator
 
 from app.api.v1.schemas.base import BaseRequestSchema
-from app.constants import Roles
+from app.constants import USER_EMAIL_MAX_LENGTH, USERNAME_MAX_LENGTH, Roles
 from app.security.password_policy import validate_new_password
 
 NewPassword = Annotated[SecretStr, AfterValidator(validate_new_password)]
 
 
 class CreateUserRequest(BaseRequestSchema):
-    username: str
+    username: str = Field(max_length=USERNAME_MAX_LENGTH)
     password: NewPassword
-    email: EmailStr
+    email: EmailStr = Field(max_length=USER_EMAIL_MAX_LENGTH)
     mfa_enabled: bool = False
 
 
