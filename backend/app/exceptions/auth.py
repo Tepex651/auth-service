@@ -19,6 +19,10 @@ class AccountDisabled(AuthException):
     message = "User account is disabled"
 
 
+class PasswordResetDeliveryFailed(Exception):
+    """Trigger rollback before returning the generic password reset response."""
+
+
 class InvalidRefreshToken(AuthException):
     error_type = "invalid_refresh_token"
     http_status = http_status.HTTP_401_UNAUTHORIZED

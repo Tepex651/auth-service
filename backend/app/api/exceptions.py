@@ -9,6 +9,7 @@ from fastapi.utils import is_body_allowed_for_status_code
 from pydantic import BaseModel
 from starlette.exceptions import HTTPException
 
+from app.api.v1.schemas.responses.user import ResetPasswordResponse
 from app.exceptions.base import DomainException
 
 logger = structlog.get_logger(__name__)
@@ -83,3 +84,7 @@ def domain_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     logger.warning(exc.message, status_code=exc.http_status, error=exc.error_type)
 
     return build_error_response(message=exc.get_message(), status_code=exc.http_status, error_type=exc.error_type)
+
+
+def password_reset_delivery_exception_handler(_request: Request, _exc: Exception) -> JSONResponse:
+    return JSONResponse(content=ResetPasswordResponse().model_dump(mode="json"))

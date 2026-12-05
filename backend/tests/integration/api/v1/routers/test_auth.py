@@ -8,8 +8,11 @@ from uuid import uuid4
 
 import pyotp
 import pytest
+from aiosmtplib.errors import SMTPConnectError
+from sqlalchemy import select
 
 from app.containers.enums import ChallengeType, Environment
+from app.db.models.challenge import Challenge
 from app.repository.token import TokenRepository
 from app.security.hasher import SecureHasher
 
@@ -592,13 +595,54 @@ async def test_password_reset_rejects_an_unknown_token(api_client):
     assert response.json()["error"] == "challenge_not_found"
 
 
-async def test_password_reset_unknown_email_has_same_public_response(api_client, account_factory, mailbox):
+@pytest.mark.parametrize(
+    "smtp_error",
+    [
+        pytest.param(None, id="delivered"),
+        pytest.param(SMTPConnectError, id="smtp-down"),
+        pytest.param(OSError, id="io-error"),
+    ],
+)
+async def test_password_reset_unknown_email_has_same_public_response(
+    api_client, account_factory, mailbox, session_factory, email_token, smtp_error
+):
     account = await account_factory()
-    known = await api_client.post("/api/v1/auth/reset-password", json={"email": account.email})
-    unknown = await api_client.post("/api/v1/auth/reset-password", json={"email": "unknown@example.com"})
+    mailbox.messages.clear()
+    if smtp_error is not None:
+        mailbox.error = smtp_error("Simulated SMTP outage")
+
+    path = "/api/v1/auth/reset-password"
+    known = await api_client.post(path, json={"email": account.email})
+    unknown = await api_client.post(path, json={"email": "unknown@example.com"})
+
     assert known.status_code == unknown.status_code == 200
-    assert known.json() == unknown.json()
-    assert len([message for message in mailbox.messages if message["Subject"] == "Reset your password"]) == 1
+    assert known.content == unknown.content
+
+    async with session_factory() as session:
+        selector = await session.scalar(
+            select(Challenge.selector).where(
+                Challenge.user_id == account.id, Challenge.challenge_type == ChallengeType.PASSWORD_RESET
+            )
+        )
+    if smtp_error is None:
+        assert len(mailbox.messages) == 1
+        assert email_token(account.email, "Reset your password").partition(".")[0] == selector
+        return
+
+    assert mailbox.messages == []
+    assert selector is None
+
+    mailbox.error = None
+    retry = await api_client.post(path, json={"email": account.email})
+    assert retry.status_code == known.status_code
+    assert retry.content == known.content
+    assert len(mailbox.messages) == 1
+    token = email_token(account.email, "Reset your password")
+    confirmed = await api_client.post(
+        f"{path}/confirm",
+        json={"token": token, "new_password": "new-reset-password", "confirm_password": "new-reset-password"},
+    )
+    assert confirmed.status_code == 200
 
 
 @pytest.mark.parametrize("operation", ["change", "reset"])

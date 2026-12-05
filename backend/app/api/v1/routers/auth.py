@@ -112,11 +112,8 @@ def create_auth_router(session_cookies: SessionCookies) -> APIRouter:
     async def reset_password(
         body: ResetUserPasswordRequest,
         auth_service: Annotated[AuthService, Depends(get_auth_service)],
-    ):
-        await auth_service.initiate_password_reset(
-            email=body.email,
-        )
-
+    ) -> ResetPasswordResponse:
+        await auth_service.initiate_password_reset(email=body.email)
         return ResetPasswordResponse()
 
     @router.post("/reset-password/confirm", response_model=ConfirmResetPasswordResponse)

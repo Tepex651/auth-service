@@ -1,6 +1,7 @@
 from uuid import UUID
 
 import structlog
+from aiosmtplib.errors import SMTPException
 from pydantic import EmailStr, SecretStr
 
 from app.containers.auth import AuthResult, AuthTokens
@@ -8,7 +9,7 @@ from app.containers.enums import ChallengeType
 from app.containers.mfa import MFAEnableRequired, MFAVerificationRequired
 from app.db.models.challenge import Challenge
 from app.db.models.user import User
-from app.exceptions.auth import AccountDisabled
+from app.exceptions.auth import AccountDisabled, PasswordResetDeliveryFailed
 from app.exceptions.challenge import InvalidChallengeToken
 from app.exceptions.mfa import InvalidMFACode
 from app.notification.email_notification import EmailNotification
@@ -159,7 +160,7 @@ class AuthService:
 
         return await self.token_service.issue_tokens(user_id=user.id, is_admin=user.is_admin)
 
-    async def initiate_password_reset(self, email: str):
+    async def initiate_password_reset(self, email: str) -> None:
         if not (user := await self.user_service.find_user_by_email(email=email)):
             self.logger.warning("User not found for password reset", email=email)
             return
@@ -169,10 +170,11 @@ class AuthService:
             user_id=user.id,
         )
 
-        await self.email_notification.send_refresh_password_email(
-            to=email,
-            token=challenge_token,
-        )
+        try:
+            await self.email_notification.send_refresh_password_email(to=email, token=challenge_token)
+        except (SMTPException, OSError) as exc:
+            self.logger.warning("Password reset email delivery failed", user_id=user.id, error_type=type(exc).__name__)
+            raise PasswordResetDeliveryFailed from exc
 
     async def reset_password(self, token: str, new_password: SecretStr) -> None:
         challenge = await self.challenge_service.get_challenge(

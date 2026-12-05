@@ -8,6 +8,7 @@ from app.api.exceptions import (
     ErrorResponse,
     domain_exception_handler,
     http_exception_handler,
+    password_reset_delivery_exception_handler,
     request_validation_exception_handler,
 )
 from app.api.session_cookies import SessionCookies
@@ -18,6 +19,7 @@ from app.api.v1.routers.user import router as user_router
 from app.bootstrap import bootstrap_app
 from app.containers.enums import Environment, LogLevel
 from app.db.session import init_db
+from app.exceptions.auth import PasswordResetDeliveryFailed
 from app.exceptions.base import DomainException
 from app.middlewares.cors import APICORSMiddleware
 from app.middlewares.error_handling import ErrorHandlingMiddleware
@@ -65,6 +67,7 @@ def _setup_routers(app: FastAPI, session_cookies: SessionCookies, browser_securi
 def _setup_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(DomainException, domain_exception_handler)
     app.add_exception_handler(HTTPException, http_exception_handler)
+    app.add_exception_handler(PasswordResetDeliveryFailed, password_reset_delivery_exception_handler)
     app.add_exception_handler(RequestValidationError, request_validation_exception_handler)
 
 
