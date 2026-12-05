@@ -1,27 +1,19 @@
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
-from pydantic import EmailStr, Field, SecretStr, field_validator, model_validator
+from pydantic import AfterValidator, EmailStr, Field, SecretStr, model_validator
 
 from app.api.v1.schemas.base import BaseRequestSchema
 from app.constants import Roles
+from app.security.password_policy import validate_new_password
+
+NewPassword = Annotated[SecretStr, AfterValidator(validate_new_password)]
 
 
 class CreateUserRequest(BaseRequestSchema):
     username: str
-    password: SecretStr
+    password: NewPassword
     email: EmailStr
     mfa_enabled: bool = False
-
-    @field_validator("password", mode="before")
-    def validate_password(cls, password):
-        if len(password) > 256:
-            raise ValueError("Password too long (maximum 256 characters)")
-        if "\x00" in password:
-            raise ValueError("Invalid characters in password")
-        if len(password) < 4:
-            raise ValueError("Password too short (minimum 4 characters)")
-
-        return password
 
 
 class LoginUserRequest(BaseRequestSchema):
@@ -31,7 +23,7 @@ class LoginUserRequest(BaseRequestSchema):
 
 class ChangeUserPasswordRequest(BaseRequestSchema):
     old_password: SecretStr
-    new_password: SecretStr
+    new_password: NewPassword
 
 
 class ResetUserPasswordRequest(BaseRequestSchema):
@@ -40,7 +32,7 @@ class ResetUserPasswordRequest(BaseRequestSchema):
 
 class ConfirmResetUserPasswordRequest(BaseRequestSchema):
     token: str = Field(pattern=r"^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$")
-    new_password: SecretStr
+    new_password: NewPassword
     confirm_password: SecretStr
 
     @model_validator(mode="after")

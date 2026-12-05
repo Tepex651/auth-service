@@ -11,6 +11,7 @@ import pytest
 
 from app.containers.enums import ChallengeType, Environment
 from app.repository.token import TokenRepository
+from app.security.hasher import SecureHasher
 
 pytestmark = [pytest.mark.postgres, pytest.mark.asyncio(loop_scope="session")]
 REGISTER_URL = "/api/v1/auth/register"
@@ -159,6 +160,79 @@ async def test_invalid_registration_does_not_reserve_account(api_client, mailbox
     assert not response.headers.get_list("set-cookie")
     assert (await api_client.post(REGISTER_URL, json=registration_payload)).status_code == 202
     assert len(mailbox.messages) == 1
+
+
+@pytest.mark.parametrize(
+    ("password", "reason"),
+    [
+        pytest.param("", "minimum 4 characters", id="empty"),
+        pytest.param("abc", "minimum 4 characters", id="below-minimum"),
+        pytest.param("abcd", None, id="minimum"),
+        pytest.param("ab\x00cd", "Invalid characters in password", id="null-byte"),
+        pytest.param("a" * 72, None, id="ascii-at-limit"),
+        pytest.param("a" * 73, "maximum 72 bytes in UTF-8", id="ascii-over-limit"),
+        pytest.param("я" * 36, None, id="cyrillic-at-limit"),
+        pytest.param("я" * 36 + "a", "maximum 72 bytes in UTF-8", id="cyrillic-over-limit"),
+        pytest.param("🔑" * 18, None, id="emoji-at-limit"),
+        pytest.param("🔑" * 18 + "a", "maximum 72 bytes in UTF-8", id="emoji-over-limit"),
+    ],
+)
+@pytest.mark.parametrize("operation", ["register", "change", "reset"])
+async def test_new_password_policy(
+    api_client, account_factory, login_account, email_token, registration_payload, operation, password, reason
+):
+    if operation == "register":
+        email = registration_payload["email"]
+        response = await api_client.post(REGISTER_URL, json=dict(registration_payload, password=password))
+    else:
+        account = await account_factory()
+        email = account.email
+        if operation == "change":
+            await login_account(account)
+            response = await api_client.post(
+                "/api/v1/users/me/password", json={"old_password": account.password, "new_password": password}
+            )
+        else:
+            assert (await api_client.post("/api/v1/auth/reset-password", json={"email": email})).status_code == 200
+            token = email_token(email, "Reset your password")
+            response = await api_client.post(
+                "/api/v1/auth/reset-password/confirm",
+                json={"token": token, "new_password": password, "confirm_password": password},
+            )
+    if reason is not None:
+        assert response.status_code == 422, response.text
+        error = response.json()
+        assert error["error"] == "validation_error"
+        field = "password" if operation == "register" else "new_password"
+        assert error["details"][0]["field"] == field
+        assert reason in error["details"][0]["message"]
+        return
+
+    assert response.status_code == (202 if operation == "register" else 200), response.text
+    if operation == "register":
+        token = email_token(email, "Verify your email address")
+        assert (await api_client.get("/api/v1/auth/confirm-email", params={"token": token})).status_code == 201
+
+    api_client.cookies.clear()
+    login = await api_client.post("/api/v1/auth/login", json={"email": email, "password": password})
+    assert login.status_code == 200, login.text
+
+
+@pytest.mark.parametrize("old_password", ["", "abc"], ids=["empty", "short"])
+async def test_legacy_password_can_log_in_and_be_changed(
+    api_client, account_factory, account_state, test_settings, old_password
+):
+    account = await account_factory()
+    hasher = SecureHasher(test_settings.app.bcrypt_cost)
+    await account_state(account, hashed_password=hasher.hash(old_password))
+
+    login = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": old_password})
+    assert login.status_code == 200, login.text
+
+    changed = await api_client.post(
+        "/api/v1/users/me/password", json={"old_password": old_password, "new_password": "replacement-password"}
+    )
+    assert changed.status_code == 200, changed.text
 
 
 async def test_smtp_failure_allows_registration_retry(api_client, mailbox, registration_payload):
