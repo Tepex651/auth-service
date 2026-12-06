@@ -34,10 +34,14 @@ services:
     env_file:
       - .env
     environment:
-      - DB_HOST=db
-      - DB_PORT=5432
-      - SMTP_HOST=mailpit
-      - SMTP_PORT=1025
+      DB_HOST: db
+      DB_PORT: "5432"
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      FORWARDED_ALLOW_IPS: &nginx_proxy_ip 172.29.240.2
+    networks:
+      - default
+      - proxy
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -47,12 +51,17 @@ services:
       context: ./frontend
     environment:
       VITE_API_URL: /api
+    networks:
+      - proxy
     volumes:
       - ./frontend:/app
       - frontend_node_modules:/app/node_modules
 
   nginx:
     image: nginx:alpine
+    networks:
+      proxy:
+        ipv4_address: *nginx_proxy_ip
     ports:
       - "80:80"
       - "443:443"
@@ -73,6 +82,14 @@ services:
     environment:
       - MP_SMTP_AUTH_ACCEPT_ANY=1
       - MP_SMTP_AUTH_ALLOW_INSECURE=1
+
+networks:
+  proxy:
+    ipam:
+      config:
+        - subnet: 172.29.240.0/28
+          # Keep the fixed Nginx address outside the dynamic allocation range.
+          ip_range: 172.29.240.8/29
 
 volumes:
   postgres_data:
