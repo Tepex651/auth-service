@@ -16,7 +16,6 @@ from app.repository.token import TokenRepository
 from app.repository.user import UserRepository
 from app.security.hasher import SecureHasher
 from app.security.password.encryption import Encryption
-from app.security.stateful_token import StatefulTokenCodec
 from app.service.auth_service import AuthService
 from app.service.challenge_service import ChallengeService
 from app.service.mfa.methods import TotpMethod
@@ -47,7 +46,7 @@ def get_token_service(
         access_token_ttl=settings.token.access_ttl,
         jwt_algorithm=settings.token.jwt_algorithm,
         token_repository=TokenRepository(db_session),
-        token_codec=StatefulTokenCodec(hasher=SecureHasher(settings.app.bcrypt_cost)),
+        hasher=SecureHasher(settings.app.bcrypt_cost),
     )
 
 
@@ -90,7 +89,7 @@ def get_email_notification(settings: SettingsDep) -> EmailNotification:
 def get_challenge_service(settings: SettingsDep, db_session: DBSessionDep) -> ChallengeService:
     return ChallengeService(
         repository=ChallengeRepository(db_session),
-        token_codec=StatefulTokenCodec(hasher=SecureHasher(settings.app.bcrypt_cost)),
+        hasher=SecureHasher(settings.app.bcrypt_cost),
         ttl_map={
             ChallengeType.PASSWORD_RESET: settings.token.reset_ttl,
             ChallengeType.LOGIN: settings.token.mfa_challenge_ttl,

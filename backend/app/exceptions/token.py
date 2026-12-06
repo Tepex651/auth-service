@@ -29,6 +29,14 @@ class TokenFormatInvalid(TokenException):
     message = "Token format is invalid"
 
 
+class TokenSelectorFormatInvalid(TokenFormatInvalid):
+    pass
+
+
+class TokenValidatorFormatInvalid(TokenFormatInvalid):
+    pass
+
+
 class TokenValidatorMismatch(TokenException):
     error_type = "token_validator_mismatch"
     http_status = 400

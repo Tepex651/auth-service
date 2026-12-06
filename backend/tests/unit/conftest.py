@@ -1,3 +1,6 @@
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
 import pytest
 
 from app.security.stateful_token import StatefulTokenCodec
@@ -13,6 +16,11 @@ def hasher():
     return hasher
 
 
-@pytest.fixture(scope="session")
-def codec(hasher):
-    return StatefulTokenCodec(hasher=hasher)
+@pytest.fixture
+def stateful_token_repository():
+    return SimpleNamespace(get_by_selector=AsyncMock())
+
+
+@pytest.fixture
+def codec(hasher, stateful_token_repository):
+    return StatefulTokenCodec(hasher=hasher, repository=stateful_token_repository)

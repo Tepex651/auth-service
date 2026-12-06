@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from app.containers.enums import ChallengeType, Environment
 from app.db.models.challenge import Challenge
+from app.repository.challenge import ChallengeRepository
 from app.repository.token import TokenRepository
 from app.security.hasher import SecureHasher
 
@@ -517,7 +518,7 @@ async def test_logout_without_session_is_idempotent(api_client):
 
 
 @pytest.mark.parametrize("api_app", [Environment.DEV, Environment.PROD], indirect=True)
-@pytest.mark.parametrize("refresh_cookie", [None, "invalid"])
+@pytest.mark.parametrize("refresh_cookie", [None, "invalid", f"{'a' * 22}.{'b' * 5000}"])
 async def test_logout_clears_cookies_for_an_unusable_session(api_client, api_app, refresh_cookie):
     api_client.cookies.set("access_token", "old-access-token")
     if refresh_cookie is not None:
@@ -584,6 +585,27 @@ async def test_password_reset_requires_a_well_formed_token(api_client, token):
     assert detail["field"] == "token"
     assert detail["message"]
     assert set(detail) == {"field", "message"}
+
+
+@pytest.mark.parametrize(
+    ("token", "status", "error", "message"),
+    [
+        ("invalid", 400, "token_format_invalid", "Token must contain exactly one '.' separator"),
+        (f"unknown-selector.{'b' * 43}", 404, "challenge_not_found", "Challenge not found"),
+        (f"{'a' * 22}.{'b' * 73}", 400, "invalid_challenge_token", "Invalid challenge token"),
+    ],
+)
+async def test_malformed_challenges_are_rejected_before_lookup(api_client, mocker, token, status, error, message):
+    lookup = mocker.patch.object(ChallengeRepository, "get_by_selector")
+    responses = [
+        await api_client.get("/api/v1/auth/confirm-email", params={"token": token}),
+        await api_client.post("/api/v1/auth/mfa/verify", json={"challenge_token": token, "code": "123456"}),
+    ]
+
+    lookup.assert_not_awaited()
+    for response in responses:
+        assert response.status_code == status
+        assert response.json() == {"error": error, "message": message}
 
 
 async def test_password_reset_rejects_an_unknown_token(api_client):

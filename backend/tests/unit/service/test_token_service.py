@@ -1,14 +1,13 @@
 from datetime import UTC, datetime, timedelta
 from uuid import uuid4
+
 import pytest
+from structlog.testing import capture_logs
 
 from app.db.models.token import Token
 from app.exceptions.token import TokenExpired, TokenValidatorMismatch
 from app.repository.token import TokenRepository
-from app.security.hasher import SecureHasher
-from app.security.stateful_token import StatefulTokenCodec
 from app.service.token_service import TokenService
-from tests.unit.conftest import TEST_BCRYPT_COST
 
 
 TEST_ACCESS_TOKEN_TTL = timedelta(minutes=15)
@@ -22,15 +21,10 @@ def token_repository(mocker):
 
 
 @pytest.fixture
-def token_codec():
-    return StatefulTokenCodec(SecureHasher(bcrypt_cost=TEST_BCRYPT_COST))
-
-
-@pytest.fixture
-def token_service(token_repository, token_codec) -> TokenService:
+def token_service(token_repository, hasher) -> TokenService:
     return TokenService(
         token_repository=token_repository,
-        token_codec=token_codec,
+        hasher=hasher,
         secret_key=TEST_SECRET_KEY,
         jwt_algorithm="HS256",
         refresh_token_ttl=TEST_REFRESH_TOKEN_TTL,
@@ -51,19 +45,38 @@ def test_issue_access_token_and_verify(token_service: TokenService):
     assert token_data["is_admin"] == is_admin
 
 
-def test_verify_access_token_and_verify_expired(token_service: TokenService):
+def test_expired_access_token_is_rejected_without_logging_it(token_service: TokenService):
     token_service.access_token_ttl = timedelta(seconds=-1)
     token = token_service.issue_access_token(user_id=uuid4(), is_admin=False)
 
-    with pytest.raises(TokenExpired):
+    with capture_logs() as logs, pytest.raises(TokenExpired):
         token_service.verify_access_token(token=token.value)
 
+    assert logs == [{"event": "Access token expired", "log_level": "warning"}]
 
-async def test_issue_access_token_and_verify_mismatch(token_service: TokenService):
-    token = token_service.issue_access_token(user_id=uuid4(), is_admin=False)
+
+def test_wrong_signature_is_rejected_without_logging_access_token(token_service: TokenService):
+    header, payload, signature = token_service.issue_access_token(user_id=uuid4(), is_admin=False).value.split(".")
+    changed_character = "A" if signature[0] != "A" else "B"
+    token = f"{header}.{payload}.{changed_character}{signature[1:]}"
+
+    with capture_logs() as logs, pytest.raises(TokenValidatorMismatch):
+        token_service.verify_access_token(token=token)
+
+    assert logs == [{"event": "Access token validation failed", "log_level": "warning"}]
+
+
+@pytest.mark.parametrize(
+    "token",
+    ["abc.def", "abc..def", "abc.def.ghi.jkl", "ab+.def.ghi", "a.def.ghi", f"{'a' * 4092}.ab.cd"],
+)
+def test_malformed_access_token_is_rejected_before_decoding(token_service: TokenService, mocker, token):
+    decode = mocker.patch("app.service.token_service.jwt.decode")
 
     with pytest.raises(TokenValidatorMismatch):
-        token_service.verify_access_token(token=token.value + "invalid")
+        token_service.verify_access_token(token=token)
+
+    decode.assert_not_called()
 
 
 # TEST REFRESH TOKENS

@@ -5,6 +5,7 @@ from pydantic import AfterValidator, EmailStr, Field, SecretStr, model_validator
 from app.api.v1.schemas.base import BaseRequestSchema
 from app.constants import USER_EMAIL_MAX_LENGTH, USERNAME_MAX_LENGTH, Roles
 from app.security.password_policy import validate_new_password
+from app.security.stateful_token import SELECTOR_VALIDATOR_PATTERN
 
 NewPassword = Annotated[SecretStr, AfterValidator(validate_new_password)]
 
@@ -31,7 +32,7 @@ class ResetUserPasswordRequest(BaseRequestSchema):
 
 
 class ConfirmResetUserPasswordRequest(BaseRequestSchema):
-    token: str = Field(pattern=r"^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$")
+    token: str = Field(pattern=SELECTOR_VALIDATOR_PATTERN)
     new_password: NewPassword
     confirm_password: SecretStr
 

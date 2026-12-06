@@ -15,7 +15,9 @@ from app.exceptions.challenge import (
     InvalidChallengeToken,
     UnsupportedChallengeType,
 )
+from app.exceptions.token import TokenSelectorFormatInvalid, TokenValidatorFormatInvalid
 from app.repository.challenge import ChallengeRepository
+from app.security.hasher import SecureHasher
 from app.security.stateful_token import StatefulTokenCodec
 
 
@@ -23,11 +25,11 @@ class ChallengeService:
     def __init__(
         self,
         repository: ChallengeRepository,
-        token_codec: StatefulTokenCodec,
+        hasher: SecureHasher,
         ttl_map: dict[ChallengeType, timedelta],
     ) -> None:
         self.repository = repository
-        self.token_codec = token_codec
+        self.token_codec = StatefulTokenCodec(hasher=hasher, repository=repository)
         self._ttl_map = ttl_map
 
         self.logger = structlog.get_logger(__name__)
@@ -71,11 +73,12 @@ class ChallengeService:
     ) -> Challenge:
         self.logger.debug("Resolving challenge token")
 
-        challenge, validator_ok = await self.token_codec.resolve(
-            raw_token=challenge_token,
-            fetch_by_selector=self.repository.get_by_selector,
-            get_hash_from_record=lambda c: c.validator_hash,
-        )
+        try:
+            challenge, validator_ok = await self.token_codec.resolve(challenge_token)
+        except TokenSelectorFormatInvalid as exc:
+            raise ChallengeNotFound() from exc
+        except TokenValidatorFormatInvalid as exc:
+            raise InvalidChallengeToken() from exc
 
         if not challenge:
             self.logger.warning("Challenge not found")
