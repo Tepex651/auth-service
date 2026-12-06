@@ -38,25 +38,14 @@ def test_split_invalid_format_raises_exception(codec, invalid_token):
         codec.split(invalid_token)
 
 
-def test_hash_validator_calls_hasher(codec, mocker):
+async def test_hash_validator_calls_hasher(codec, mocker):
     validator = "test-validator"
     mock_hash = mocker.patch.object(codec.hasher, "hash", return_value="hashed-validator")
 
-    hashed = codec.hash_validator(validator)
+    hashed = await codec.hash_validator(validator)
 
-    mock_hash.assert_called_once_with(validator)
+    mock_hash.assert_awaited_once_with(validator)
     assert hashed == "hashed-validator"
-
-
-def test_verify_validator_delegates_to_hasher(codec, mocker):
-    validator = "test-validator"
-    hashed = "hashed-validator"
-    mock_verify = mocker.patch.object(codec.hasher, "verify", return_value=True)
-
-    result = codec.verify_validator(validator, hashed)
-
-    mock_verify.assert_called_once_with(validator, hashed)
-    assert result is True
 
 
 @pytest.mark.parametrize("matches", [True, False])
@@ -64,7 +53,7 @@ async def test_resolve_existing_record_checks_validator(codec, stateful_token_re
     selector = codec.generate_selector()
     validator = codec.generate_validator()
     stored_validator = validator if matches else codec.generate_validator()
-    record = SimpleNamespace(validator_hash=codec.hash_validator(stored_validator))
+    record = SimpleNamespace(validator_hash=await codec.hash_validator(stored_validator))
     stateful_token_repository.get_by_selector.return_value = record
     verify = mocker.spy(codec.hasher, "verify")
 
@@ -73,7 +62,7 @@ async def test_resolve_existing_record_checks_validator(codec, stateful_token_re
     assert resolved is record
     assert validator_ok is matches
     stateful_token_repository.get_by_selector.assert_awaited_once_with(selector)
-    verify.assert_called_once_with(validator, record.validator_hash)
+    verify.assert_awaited_once_with(validator, record.validator_hash)
 
 
 async def test_resolve_missing_record_still_verifies_against_dummy_hash(codec, stateful_token_repository, mocker):
@@ -81,16 +70,15 @@ async def test_resolve_missing_record_still_verifies_against_dummy_hash(codec, s
     validator = codec.generate_validator()
     stateful_token_repository.get_by_selector.return_value = None
     verify = mocker.spy(codec.hasher, "verify")
+    hash_validator = mocker.spy(codec.hasher, "hash")
 
     resolved, validator_ok = await codec.resolve(codec.encode(selector, validator))
 
     assert resolved is None
     assert validator_ok is False
     stateful_token_repository.get_by_selector.assert_awaited_once_with(selector)
-    verify.assert_called_once()
-    supplied_validator, dummy_hash = verify.call_args.args
-    assert supplied_validator == validator
-    assert codec.hasher.verify("_dummy_", dummy_hash) is True
+    verify.assert_awaited_once_with(validator, codec.hasher.dummy_hash)
+    hash_validator.assert_not_awaited()
 
 
 @pytest.mark.parametrize(

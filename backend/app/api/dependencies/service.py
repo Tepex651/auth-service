@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 from typing import Annotated
 
 from fastapi import Depends, Request
@@ -14,7 +15,7 @@ from app.repository.role import RoleRepository
 from app.repository.role_permission import RolePermissionRepository
 from app.repository.token import TokenRepository
 from app.repository.user import UserRepository
-from app.security.hasher import SecureHasher
+from app.security.hasher import AsyncSecureHasher
 from app.security.password.encryption import Encryption
 from app.service.auth_service import AuthService
 from app.service.challenge_service import ChallengeService
@@ -31,14 +32,25 @@ def get_settings_dep(request: Request):
     return request.app.state.settings
 
 
+def get_hasher(request: Request) -> AsyncSecureHasher:
+    return request.app.state.hasher
+
+
 SettingsDep = Annotated[Settings, Depends(get_settings_dep)]
+HasherDep = Annotated[AsyncSecureHasher, Depends(get_hasher)]
 # Commit before sending a response that may contain newly issued session cookies.
 DBSessionDep = Annotated[AsyncSession, Depends(get_db_session, scope="function")]
+
+
+async def _reserve_bcrypt(hasher: HasherDep) -> AsyncIterator[None]:
+    async with hasher.reserve():
+        yield
 
 
 def get_token_service(
     settings: SettingsDep,
     db_session: DBSessionDep,
+    hasher: HasherDep,
 ) -> TokenService:
     return TokenService(
         secret_key=settings.token.secret_key,
@@ -46,18 +58,18 @@ def get_token_service(
         access_token_ttl=settings.token.access_ttl,
         jwt_algorithm=settings.token.jwt_algorithm,
         token_repository=TokenRepository(db_session),
-        hasher=SecureHasher(settings.app.bcrypt_cost),
+        hasher=hasher,
     )
 
 
 def get_user_service(
-    settings: SettingsDep,
     db_session: DBSessionDep,
+    hasher: HasherDep,
 ) -> UserService:
     return UserService(
         user_repository=UserRepository(db_session),
         role_repository=RoleRepository(db_session),
-        hasher=SecureHasher(settings.app.bcrypt_cost),
+        hasher=hasher,
     )
 
 
@@ -86,10 +98,10 @@ def get_email_notification(settings: SettingsDep) -> EmailNotification:
     )
 
 
-def get_challenge_service(settings: SettingsDep, db_session: DBSessionDep) -> ChallengeService:
+def get_challenge_service(settings: SettingsDep, db_session: DBSessionDep, hasher: HasherDep) -> ChallengeService:
     return ChallengeService(
         repository=ChallengeRepository(db_session),
-        hasher=SecureHasher(settings.app.bcrypt_cost),
+        hasher=hasher,
         ttl_map={
             ChallengeType.PASSWORD_RESET: settings.token.reset_ttl,
             ChallengeType.LOGIN: settings.token.mfa_challenge_ttl,
@@ -102,6 +114,8 @@ def get_challenge_service(settings: SettingsDep, db_session: DBSessionDep) -> Ch
 
 
 def get_auth_service(
+    # Enter before the session dependency so its commit or rollback finishes first.
+    _bcrypt_slot: Annotated[None, Depends(_reserve_bcrypt, scope="function")],
     user_service: Annotated[UserService, Depends(get_user_service)],
     token_service: Annotated[TokenService, Depends(get_token_service)],
     mfa_service: Annotated[MFAService, Depends(get_mfa_service)],

@@ -12,7 +12,7 @@ from app.exceptions.auth import InvalidRefreshToken, RefreshTokenReuseDetected
 from app.exceptions.token import TokenCreationFailed, TokenExpired, TokenNotFound, TokenRevoked, TokenValidatorMismatch
 from app.logger import logger
 from app.repository.token import TokenRepository
-from app.security.hasher import SecureHasher
+from app.security.hasher import AsyncSecureHasher
 from app.security.stateful_token import StatefulTokenCodec
 
 _MAX_ACCESS_TOKEN_LENGTH = 4096
@@ -31,7 +31,7 @@ class TokenService:
         refresh_token_ttl: timedelta,
         access_token_ttl: timedelta,
         token_repository: TokenRepository,
-        hasher: SecureHasher,
+        hasher: AsyncSecureHasher,
     ) -> None:
         self.secret_key = secret_key
 
@@ -59,7 +59,7 @@ class TokenService:
 
         if not await self.token_repository.insert(
             selector=selector,
-            validator_hash=self.token_codec.hash_validator(validator),
+            validator_hash=await self.token_codec.hash_validator(validator),
             user_id=user_id,
             expires_at=expires_at,
             family_id=family_id if family_id is not None else uuid4(),

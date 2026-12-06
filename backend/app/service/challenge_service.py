@@ -17,7 +17,7 @@ from app.exceptions.challenge import (
 )
 from app.exceptions.token import TokenSelectorFormatInvalid, TokenValidatorFormatInvalid
 from app.repository.challenge import ChallengeRepository
-from app.security.hasher import SecureHasher
+from app.security.hasher import AsyncSecureHasher
 from app.security.stateful_token import StatefulTokenCodec
 
 
@@ -25,7 +25,7 @@ class ChallengeService:
     def __init__(
         self,
         repository: ChallengeRepository,
-        hasher: SecureHasher,
+        hasher: AsyncSecureHasher,
         ttl_map: dict[ChallengeType, timedelta],
     ) -> None:
         self.repository = repository
@@ -42,7 +42,7 @@ class ChallengeService:
 
         if not await self.repository.insert(
             selector=selector,
-            validator_hash=self.token_codec.hash_validator(validator),
+            validator_hash=await self.token_codec.hash_validator(validator),
             challenge_type=challenge_type,
             payload=payload,
             user_id=user_id,

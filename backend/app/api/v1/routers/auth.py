@@ -136,8 +136,8 @@ def create_auth_router(session_cookies: SessionCookies) -> APIRouter:
 
     @router.post("/mfa/enable", response_model=MFAEnableResponse)
     async def enable_mfa(
-        user: Annotated[User, Depends(get_current_user)],
         auth_service: Annotated[AuthService, Depends(get_auth_service)],
+        user: Annotated[User, Depends(get_current_user)],
     ):
         return await auth_service.enable_mfa(user=user)
 
@@ -158,8 +158,8 @@ def create_auth_router(session_cookies: SessionCookies) -> APIRouter:
 
     @router.post("/mfa/disable", response_model=MFARequiredResponse)
     async def disable_mfa(
-        user: Annotated[User, Depends(get_current_user)],
         auth_service: Annotated[AuthService, Depends(get_auth_service)],
+        user: Annotated[User, Depends(get_current_user)],
     ):
         return await auth_service.disable_mfa(user)
 

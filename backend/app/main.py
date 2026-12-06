@@ -1,3 +1,6 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 import uvicorn
 from fastapi import APIRouter, Depends, FastAPI
 from fastapi.exceptions import RequestValidationError
@@ -26,11 +29,27 @@ from app.middlewares.error_handling import ErrorHandlingMiddleware
 from app.middlewares.logging import RequestLoggingMiddleware
 from app.middlewares.request_validation import RequestValidationMiddleware
 from app.middlewares.security_headers import SecurityHeadersMiddleware
+from app.security.hasher import AsyncSecureHasher
 from app.settings import Settings, get_settings
 
 
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    settings: Settings = app.state.settings
+    concurrency = settings.app.bcrypt_concurrency
+    db = settings.db
+    if db.connection_pool_size > 0 and db.connection_max_overflow >= 0:
+        pool_capacity = db.connection_pool_size + db.connection_max_overflow
+        # Keep a connection available for other routes if the pool has room.
+        concurrency = min(concurrency, max(1, pool_capacity - 1))
+
+    async with AsyncSecureHasher.create(settings.app.bcrypt_cost, concurrency) as hasher:
+        app.state.hasher = hasher
+        yield
+
+
 def create_app(settings: Settings) -> FastAPI:
-    app = FastAPI()
+    app = FastAPI(lifespan=lifespan)
 
     _setup_core(app, settings)
     secure = settings.app.env == Environment.PROD

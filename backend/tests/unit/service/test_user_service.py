@@ -8,7 +8,7 @@ from app.exceptions.auth import AccountDisabled, InvalidCredentials
 from app.exceptions.user import InvalidCurrentPassword, RoleNotFound, UserAlreadyExists, UserException, UserNotFound
 from app.repository.role import RoleRepository
 from app.repository.user import UserRepository
-from app.security.hasher import SecureHasher
+from app.security.hasher import AsyncSecureHasher
 from app.service.user_service import UserService
 
 
@@ -24,7 +24,9 @@ def role_repository(mocker):
 
 @pytest.fixture
 def hasher(mocker):
-    return mocker.Mock(spec=SecureHasher)
+    hasher = mocker.Mock(spec=AsyncSecureHasher)
+    hasher.dummy_hash = "dummy-hash"
+    return hasher
 
 
 @pytest.fixture
@@ -65,11 +67,16 @@ async def test_authenticate_success(
 async def test_authenticate_invalid_email(
     user_service: UserService,
     user_repository,
+    hasher,
 ):
     user_repository.get_by_email.return_value = None
+    hasher.verify.return_value = False
 
     with pytest.raises(InvalidCredentials):
         await user_service.authenticate(email="invaliduser@test.com", password=SecretStr("somepassword"))
+
+    hasher.verify.assert_awaited_once_with("somepassword", hasher.dummy_hash)
+    hasher.hash.assert_not_awaited()
 
 
 async def test_authenticate_invalid_password(
@@ -151,7 +158,7 @@ async def test_create_user_success(
     )
 
     role_repository.get_by_name.assert_awaited_once_with("user")
-    hasher.hash.assert_called_once_with(password)
+    hasher.hash.assert_awaited_once_with(password)
     user_repository.insert.assert_awaited_once_with(
         username=username,
         hashed_password=f"hashed_{password}",

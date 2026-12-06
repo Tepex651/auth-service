@@ -17,7 +17,7 @@ from app.exceptions.user import (
 from app.logger import logger
 from app.repository.role import RoleRepository
 from app.repository.user import UserRepository
-from app.security.hasher import SecureHasher
+from app.security.hasher import AsyncSecureHasher
 
 
 class UserService:
@@ -25,7 +25,7 @@ class UserService:
         self,
         user_repository: UserRepository,
         role_repository: RoleRepository,
-        hasher: SecureHasher,
+        hasher: AsyncSecureHasher,
     ) -> None:
         self.hasher = hasher
         self.user_repository = user_repository
@@ -36,12 +36,8 @@ class UserService:
         self.logger.info("Start authen")
         user = await self.user_repository.get_by_email(email)
 
-        if user:
-            hash_to_verify: str = user.hashed_password
-        else:
-            hash_to_verify = self.hasher.hash("_dummy_timing_salt_")
-
-        if not self.hasher.verify(password.get_secret_value(), hash_to_verify):
+        hash_to_verify = user.hashed_password if user else self.hasher.dummy_hash
+        if not await self.hasher.verify(password.get_secret_value(), hash_to_verify):
             self.logger.info("Wrong pass")
             raise InvalidCredentials("Wrong pass")
 
@@ -64,7 +60,7 @@ class UserService:
             self.logger.warning("Role not found", username=username, role_name="user")
             raise RoleNotFound()
 
-        hashed_password = self.hasher.hash(password.get_secret_value())
+        hashed_password = await self.hasher.hash(password.get_secret_value())
 
         user = await self.user_repository.insert(
             username=username,
@@ -135,7 +131,7 @@ class UserService:
             raise UserNotFound()
 
     async def set_password(self, user_id: UUID, new_password: SecretStr) -> None:
-        hashed_password = self.hasher.hash(new_password.get_secret_value())
+        hashed_password = await self.hasher.hash(new_password.get_secret_value())
 
         if not await self.user_repository.update_password(user_id=user_id, hashed_password=hashed_password):
             logger.warning("User not found", user_id=user_id)
@@ -144,7 +140,7 @@ class UserService:
     async def change_password(self, user_id: UUID, old_password: SecretStr, new_password: SecretStr) -> User:
         user = await self.get_user(user_id=user_id)
 
-        if not self.hasher.verify(old_password.get_secret_value(), user.hashed_password):
+        if not await self.hasher.verify(old_password.get_secret_value(), user.hashed_password):
             logger.warning("Wrong password", user_id=user_id)
             raise InvalidCurrentPassword()
 

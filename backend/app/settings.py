@@ -27,6 +27,7 @@ class AppSettings(SettingsBase):
     encryption_current_key: str
     encryption_previous_key: str | None = None
     bcrypt_cost: int = 12
+    bcrypt_concurrency: int = Field(default=4, ge=1)
 
     log_level: LogLevel = LogLevel.INFO
 

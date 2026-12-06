@@ -4,7 +4,7 @@ from typing import Protocol
 
 from app.exceptions.token import TokenFormatInvalid, TokenSelectorFormatInvalid, TokenValidatorFormatInvalid
 
-from .hasher import SecureHasher
+from .hasher import AsyncSecureHasher
 
 _SELECTOR_PATTERN = r"[A-Za-z0-9_-]{22}"
 _VALIDATOR_PATTERN = r"[A-Za-z0-9_-]{43}"
@@ -23,7 +23,7 @@ class _TokenRepository[Record: _TokenRecord](Protocol):
 
 
 class StatefulTokenCodec[Record: _TokenRecord]:
-    def __init__(self, hasher: SecureHasher, repository: _TokenRepository[Record]):
+    def __init__(self, hasher: AsyncSecureHasher, repository: _TokenRepository[Record]):
         self.hasher = hasher
         self._repository = repository
 
@@ -48,11 +48,8 @@ class StatefulTokenCodec[Record: _TokenRecord]:
 
         return raw[:separator], raw[separator + 1 :]
 
-    def hash_validator(self, validator: str) -> str:
-        return self.hasher.hash(validator)
-
-    def verify_validator(self, validator: str, hashed: str) -> bool:
-        return self.hasher.verify(validator, hashed)
+    async def hash_validator(self, validator: str) -> str:
+        return await self.hasher.hash(validator)
 
     async def resolve(self, raw_token: str) -> tuple[Record | None, bool]:
         """Find a record by selector and verify the token's validator.
@@ -63,7 +60,7 @@ class StatefulTokenCodec[Record: _TokenRecord]:
 
         record = await self._repository.get_by_selector(selector)
 
-        hash_to_verify = record.validator_hash if record is not None else self.hash_validator("_dummy_")
-        validator_ok = self.verify_validator(validator, hash_to_verify)
+        hash_to_verify = record.validator_hash if record is not None else self.hasher.dummy_hash
+        validator_ok = await self.hasher.verify(validator, hash_to_verify)
 
         return record, validator_ok

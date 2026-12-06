@@ -21,10 +21,10 @@ def token_repository(mocker):
 
 
 @pytest.fixture
-def token_service(token_repository, hasher) -> TokenService:
+def token_service(token_repository, async_hasher) -> TokenService:
     return TokenService(
         token_repository=token_repository,
-        hasher=hasher,
+        hasher=async_hasher,
         secret_key=TEST_SECRET_KEY,
         jwt_algorithm="HS256",
         refresh_token_ttl=TEST_REFRESH_TOKEN_TTL,
@@ -88,7 +88,7 @@ async def test_issue_refresh_token_and_resolve(token_service: TokenService, toke
     assert raw_token.value is not None
     assert "." in raw_token.value
 
-    mocker.patch.object(token_service.token_codec, "verify_validator", return_value=True)
+    mocker.patch.object(token_service.token_codec.hasher, "verify", return_value=True)
     token = await token_service.resolve_refresh_token(raw_token=raw_token.value)
     assert token.user_id == user_id
 
@@ -99,7 +99,7 @@ async def test_resolve_refresh_token_and_verify_expired(token_service: TokenServ
     raw_token = await token_service.issue_refresh_token(user_id=user_id)
 
     _, validator = token_service.token_codec.split(raw_token.value)
-    validator_hash = token_service.token_codec.hash_validator(validator)
+    validator_hash = await token_service.token_codec.hash_validator(validator)
 
     token = Token(
         expires_at=datetime.now(UTC) - token_service.refresh_token_ttl,

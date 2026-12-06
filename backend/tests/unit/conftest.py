@@ -3,6 +3,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from app.security.hasher import AsyncSecureHasher
 from app.security.stateful_token import StatefulTokenCodec
 
 TEST_BCRYPT_COST = 4
@@ -22,5 +23,11 @@ def stateful_token_repository():
 
 
 @pytest.fixture
-def codec(hasher, stateful_token_repository):
-    return StatefulTokenCodec(hasher=hasher, repository=stateful_token_repository)
+async def async_hasher():
+    async with AsyncSecureHasher.create(bcrypt_cost=TEST_BCRYPT_COST, concurrency=2) as hasher:
+        yield hasher
+
+
+@pytest.fixture
+def codec(async_hasher, stateful_token_repository):
+    return StatefulTokenCodec(hasher=async_hasher, repository=stateful_token_repository)

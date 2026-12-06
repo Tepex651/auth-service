@@ -143,7 +143,8 @@ async def api_app(test_settings, request):
         engine = db.engine
         assert engine is not None
         try:
-            yield app
+            async with app.router.lifespan_context(app):
+                yield app
         finally:
             app.dependency_overrides.clear()
             await engine.dispose()
@@ -249,7 +250,7 @@ def mfa_factor_state(session_factory):
 def issue_challenge(api_app, session_factory):
     async def issue(account, challenge_type, *, payload=None):
         async with session_factory.begin() as session:
-            service = get_challenge_service(api_app.state.settings, session)
+            service = get_challenge_service(api_app.state.settings, session, api_app.state.hasher)
             return await service.start_challenge(challenge_type, account.id, payload=payload)
 
     return issue

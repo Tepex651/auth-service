@@ -1,8 +1,9 @@
 """HTTP scenarios for app.api.v1.routers.auth, backed by a real test database."""
 
-from asyncio import Barrier, gather, wait_for
+from asyncio import Barrier, Event as AsyncEvent, create_task, gather, sleep, wait_for
 from datetime import timedelta
 from http.cookies import SimpleCookie
+from threading import Event
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -10,8 +11,10 @@ import pyotp
 import pytest
 from aiosmtplib.errors import SMTPConnectError
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.containers.enums import ChallengeType, Environment
+from app.db import session as db
 from app.db.models.challenge import Challenge
 from app.repository.challenge import ChallengeRepository
 from app.repository.token import TokenRepository
@@ -323,6 +326,78 @@ async def test_login_unknown_email_and_wrong_password_have_same_public_error(api
     assert wrong.json() == unknown.json()
     assert not wrong.headers.get_list("set-cookie")
     assert not unknown.headers.get_list("set-cookie")
+
+
+@pytest.mark.parametrize(
+    ("path", "error"),
+    [("/api/v1/auth/login", "invalid_credentials"), ("/api/v1/users/me/password", "invalid_current_password")],
+)
+async def test_bcrypt_queue_leaves_database_connections_for_other_routes(
+    api_client, api_app, account_factory, login_account, monkeypatch, path, error
+):
+    account = await account_factory()
+    assert (await login_account(account)).status_code == 200
+
+    pool = db.engine.pool
+    hasher = api_app.state.hasher
+    slots = hasher.capacity_statistics().total_tokens
+    request_count = pool.size() + api_app.state.settings.db.connection_max_overflow + 5
+    release_worker = Event()
+    release_rollback = AsyncEvent()
+    verify = SecureHasher.verify
+    rollback = AsyncSession.rollback
+    pending_rollbacks = 0
+
+    def hold_bcrypt_worker(hasher, secret, hashed):
+        if not release_worker.wait(timeout=10):
+            raise TimeoutError("Test did not release bcrypt workers")
+        return verify(hasher, secret, hashed)
+
+    async def hold_rollback(session):
+        nonlocal pending_rollbacks
+        pending_rollbacks += 1
+        try:
+            await release_rollback.wait()
+            await rollback(session)
+        finally:
+            pending_rollbacks -= 1
+
+    monkeypatch.setattr(SecureHasher, "verify", hold_bcrypt_worker)
+    monkeypatch.setattr(AsyncSession, "rollback", hold_rollback)
+    if path.endswith("/login"):
+        body = {"email": account.email, "password": "wrong-password"}
+    else:
+        body = {"old_password": "wrong-password", "new_password": "changed-password"}
+    attempts = [create_task(api_client.post(path, json=body)) for _ in range(request_count)]
+
+    async def wait_for_queue():
+        while hasher.capacity_statistics().tasks_waiting < request_count - slots or pool.checkedout() < slots:
+            await sleep(0.005)
+
+    async def wait_for_rollbacks():
+        while pending_rollbacks < slots:
+            await sleep(0.005)
+
+    try:
+        await wait_for(wait_for_queue(), timeout=5)
+        assert pool.checkedout() == slots
+        assert all(not attempt.done() for attempt in attempts)
+        profile = await wait_for(api_client.get("/api/v1/users/me"), timeout=2)
+        assert profile.status_code == 200
+        assert profile.json()["id"] == str(account.id)
+        assert pool.checkedout() == slots
+
+        release_worker.set()
+        await wait_for(wait_for_rollbacks(), timeout=5)
+        assert hasher.capacity_statistics().tasks_waiting == request_count - slots
+        assert pool.checkedout() == slots
+    finally:
+        release_worker.set()
+        release_rollback.set()
+        responses = await wait_for(gather(*attempts), timeout=10)
+
+    assert all(response.status_code == 401 and response.json()["error"] == error for response in responses)
+    assert pool.checkedout() == 0
 
 
 @pytest.mark.parametrize("state", ["disabled", "unverified"])
