@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from pathlib import Path
+from secrets import token_urlsafe
 from time import time_ns
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -31,7 +32,15 @@ from app.db.models.token import Token
 from app.db.models.user import User
 from app.db.models.user_mfa import UserMFA
 from app.notification.email_notification import EmailNotification
-from app.settings import AppSettings, DB_Settings, RedisSettings, Settings, SMTP_Settings, TokenSettings
+from app.settings import (
+    AppSettings,
+    AuthRateLimitSettings,
+    DB_Settings,
+    RedisSettings,
+    Settings,
+    SMTP_Settings,
+    TokenSettings,
+)
 from tests.browser_client import BrowserClient
 from tests.settings import load_test_settings
 
@@ -104,6 +113,9 @@ def migrated_database():
 @pytest.fixture(scope="session")
 def test_settings(migrated_database):
     url = migrated_database
+    redis_port = os.environ.get("TEST_REDIS_PORT")
+    if not redis_port:
+        pytest.skip("Set TEST_REDIS_PORT; see tests/integration/api/README.md")
     return load_test_settings(
         Settings,
         app=load_test_settings(
@@ -124,9 +136,10 @@ def test_settings(migrated_database):
             password=url.password or "",
             name=url.database,
         ),
-        token=load_test_settings(TokenSettings, secret_key="test-only-signing-key-for-database-integration"),
+        token=load_test_settings(TokenSettings, secret_key=token_urlsafe(32)),
         smtp=load_test_settings(SMTP_Settings, token="test-only", host="localhost", port=1025, web_port=8025),
-        redis=load_test_settings(RedisSettings, host="localhost", port=6379),
+        redis=load_test_settings(RedisSettings, host="127.0.0.1", port=int(redis_port)),
+        auth_rate_limit=load_test_settings(AuthRateLimitSettings, login_ip_email_attempts=100),
     )
 
 

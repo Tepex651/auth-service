@@ -3,6 +3,7 @@ COMPOSE_FILE ?= docker-compose.yml
 DC := docker compose --env-file $(ENV_FILE) -f $(COMPOSE_FILE)
 TEST_DC := docker compose --env-file /dev/null -p auth-service-integration-tests -f docker-compose.test.yml
 TEST_DB_URL := postgresql://auth_test:auth_test@127.0.0.1:55432/auth_service_test
+TEST_REDIS_PORT := 56379
 BACKEND_TARGETS := unit-tests e2e-tests lint format coverage migrate run clean
 
 .PHONY: up setup-local down down-volumes build restart logs ps help integration-tests $(BACKEND_TARGETS)
@@ -37,8 +38,8 @@ $(BACKEND_TARGETS):
 
 integration-tests:
 	@set -e; trap '$(TEST_DC) down || exit 1' EXIT; \
-	$(TEST_DC) up -d --wait --wait-timeout 60 postgres-test; \
-	"$(MAKE_COMMAND)" -C backend integration-tests TEST_DATABASE_URL="$(TEST_DB_URL)"
+	$(TEST_DC) up -d --wait --wait-timeout 60 postgres-test redis-test; \
+	"$(MAKE_COMMAND)" -C backend integration-tests TEST_DATABASE_URL="$(TEST_DB_URL)" TEST_REDIS_PORT="$(TEST_REDIS_PORT)"
 
 help:
 	@echo "Available commands:"
@@ -50,5 +51,5 @@ help:
 	@echo "  make restart         - Restart services"
 	@echo "  make logs            - Follow logs"
 	@echo "  make ps              - Show service status"
-	@echo "  make integration-tests - Run backend integration tests with isolated PostgreSQL"
+	@echo "  make integration-tests - Run backend integration tests with isolated PostgreSQL and Redis"
 	@echo "  Backend commands: $(BACKEND_TARGETS)"

@@ -14,7 +14,7 @@ class APICORSMiddleware(CORSMiddleware):
         return build_error_response(
             status_code=response.status_code,
             error_type="cors_preflight_rejected",
-            message=response.body.decode(),
+            message=bytes(response.body).decode(),
             headers={
                 name: value
                 for name, value in response.headers.items()

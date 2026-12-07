@@ -123,6 +123,21 @@ class RedisSettings(SettingsBase):
     port: int
 
 
+class AuthRateLimitSettings(SettingsBase):
+    model_config = SettingsConfigDict(env_prefix="AUTH_RATE_LIMIT_")
+
+    login_ip_email_attempts: int = Field(default=5, ge=1)
+    login_ip_email_window_seconds: int = Field(default=300, ge=1)
+    mfa_challenge_attempts: int = Field(default=5, ge=1)
+    mfa_account_attempts: int = Field(default=20, ge=1)
+    mfa_account_window_seconds: int = Field(default=300, ge=1)
+    refresh_family_attempts: int = Field(default=12, ge=1)
+    refresh_family_window_seconds: int = Field(default=60, ge=1)
+    reset_email_attempts: int = Field(default=2, ge=1)
+    reset_email_window_seconds: int = Field(default=60, ge=1)
+    reset_challenge_attempts: int = Field(default=5, ge=1)
+
+
 class TokenSettings(SettingsBase):
     jwt_algorithm: str = "HS256"
     secret_key: str
@@ -148,6 +163,7 @@ class Settings(SettingsBase):
     db: DB_Settings = Field(default_factory=DB_Settings)
     smtp: SMTP_Settings = Field(default_factory=SMTP_Settings)
     redis: RedisSettings = Field(default_factory=RedisSettings)
+    auth_rate_limit: AuthRateLimitSettings = Field(default_factory=AuthRateLimitSettings)
 
 
 @lru_cache

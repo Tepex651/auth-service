@@ -12,6 +12,7 @@ from app.api.exceptions import (
     domain_exception_handler,
     http_exception_handler,
     password_reset_delivery_exception_handler,
+    rate_limit_exception_handler,
     request_validation_exception_handler,
 )
 from app.api.session_cookies import SessionCookies
@@ -20,16 +21,19 @@ from app.api.v1.routers.me import create_me_router
 from app.api.v1.routers.permission import router as permission_router
 from app.api.v1.routers.user import router as user_router
 from app.bootstrap import bootstrap_app
+from app.clients.redis_client import create_redis_client
 from app.containers.enums import Environment, LogLevel
 from app.db.session import init_db
 from app.exceptions.auth import PasswordResetDeliveryFailed
 from app.exceptions.base import DomainException
+from app.exceptions.rate_limit import RateLimitExceeded
 from app.middlewares.cors import APICORSMiddleware
 from app.middlewares.error_handling import ErrorHandlingMiddleware
 from app.middlewares.logging import RequestLoggingMiddleware
 from app.middlewares.request_validation import RequestValidationMiddleware
 from app.middlewares.security_headers import SecurityHeadersMiddleware
 from app.security.hasher import AsyncSecureHasher
+from app.service.auth_rate_limiter import AuthRateLimiter
 from app.settings import Settings, get_settings
 
 
@@ -43,8 +47,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         # Keep a connection available for other routes if the pool has room.
         concurrency = min(concurrency, max(1, pool_capacity - 1))
 
-    async with AsyncSecureHasher.create(settings.app.bcrypt_cost, concurrency) as hasher:
+    async with (
+        AsyncSecureHasher.create(settings.app.bcrypt_cost, concurrency) as hasher,
+        create_redis_client(settings.redis) as redis,
+    ):
         app.state.hasher = hasher
+        app.state.auth_rate_limiter = AuthRateLimiter(redis, settings.auth_rate_limit, settings.token.secret_key)
         yield
 
 
@@ -87,6 +95,7 @@ def _setup_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(DomainException, domain_exception_handler)
     app.add_exception_handler(HTTPException, http_exception_handler)
     app.add_exception_handler(PasswordResetDeliveryFailed, password_reset_delivery_exception_handler)
+    app.add_exception_handler(RateLimitExceeded, rate_limit_exception_handler)
     app.add_exception_handler(RequestValidationError, request_validation_exception_handler)
 
 

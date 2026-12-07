@@ -12,7 +12,9 @@ from app.db.models.user import User
 from app.exceptions.auth import AccountDisabled, PasswordResetDeliveryFailed
 from app.exceptions.challenge import InvalidChallengeToken
 from app.exceptions.mfa import InvalidMFACode
+from app.exceptions.rate_limit import RateLimitExceeded
 from app.notification.email_notification import EmailNotification
+from app.service.auth_rate_limiter import AuthRateLimiter
 from app.service.challenge_service import ChallengeService
 from app.service.mfa.service import MFAService
 from app.service.token_service import TokenService
@@ -35,12 +37,14 @@ class AuthService:
         challenge_service: ChallengeService,
         email_notification: EmailNotification,
         mfa_service: MFAService,
+        rate_limiter: AuthRateLimiter,
     ) -> None:
         self.user_service = user_service
         self.token_service = token_service
         self.challenge_service = challenge_service
         self.email_notification = email_notification
         self.mfa_service = mfa_service
+        self.rate_limiter = rate_limiter
 
         self.logger = structlog.get_logger(__name__)
 
@@ -138,6 +142,7 @@ class AuthService:
     async def refresh_tokens(self, refresh_token: str) -> AuthResult:
         token = await self.token_service.resolve_refresh_token(raw_token=refresh_token)
         user = await self._get_session_user(token.user_id)
+        await self.rate_limiter.check_refresh_family(token.family_id)
 
         if user.mfa_enabled:
             challenge_token = await self.challenge_service.start_challenge(
@@ -161,6 +166,12 @@ class AuthService:
         return await self.token_service.issue_tokens(user_id=user.id, is_admin=user.is_admin)
 
     async def initiate_password_reset(self, email: str) -> None:
+        try:
+            await self.rate_limiter.check_reset_email(email)
+        except RateLimitExceeded:
+            # Keep the public response identical for known and unknown addresses.
+            return
+
         if not (user := await self.user_service.find_user_by_email(email=email)):
             self.logger.warning("User not found for password reset", email=email)
             return
@@ -180,6 +191,7 @@ class AuthService:
         challenge = await self.challenge_service.get_challenge(
             challenge_token=token, expected_type=ChallengeType.PASSWORD_RESET
         )
+        await self.rate_limiter.check_reset_challenge(challenge.id, challenge.expires_at)
 
         await self.user_service.set_password(user_id=challenge.user_id, new_password=new_password)
         await self.challenge_service.finish_challenge(challenge_selector=challenge.selector)
@@ -230,6 +242,7 @@ class AuthService:
             if not isinstance(factor_id, str):
                 raise InvalidChallengeToken()
 
+        await self.rate_limiter.check_mfa_challenge(challenge.id, challenge.user_id, challenge.expires_at)
         if not await self.mfa_service.verify(user_id=challenge.user_id, code=code, enabled_factor_id=factor_id):
             self.logger.warning("Invalid MFA code", user_id=challenge.user_id)
             raise InvalidMFACode()

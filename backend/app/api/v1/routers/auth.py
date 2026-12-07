@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Cookie, Depends, Response, status
 
 from app.api.dependencies.auth import get_current_user
+from app.api.dependencies.rate_limit import limit_login
 from app.api.dependencies.service import get_auth_service
 from app.api.exceptions import build_error_response
 from app.api.session_cookies import SessionCookies
@@ -51,7 +52,7 @@ def create_auth_router(session_cookies: SessionCookies) -> APIRouter:
 
     @router.post("/login", response_model=LoginResponse)
     async def login(
-        credentials: LoginUserRequest,
+        credentials: Annotated[LoginUserRequest, Depends(limit_login)],
         response: Response,
         auth_service: Annotated[AuthService, Depends(get_auth_service)],
     ) -> LoginResponse:

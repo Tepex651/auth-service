@@ -14,3 +14,15 @@ services:
       interval: 1s
       timeout: 3s
       retries: 30
+
+  redis-test:
+    image: redis:7.4-alpine
+    ports:
+      - "127.0.0.1:56379:6379"
+    tmpfs:
+      - /data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 1s
+      timeout: 3s
+      retries: 30

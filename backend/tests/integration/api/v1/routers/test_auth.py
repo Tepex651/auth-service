@@ -12,6 +12,7 @@ import pytest
 from aiosmtplib.errors import SMTPConnectError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.pool import QueuePool
 
 from app.containers.enums import ChallengeType, Environment
 from app.db import session as db
@@ -338,7 +339,10 @@ async def test_bcrypt_queue_leaves_database_connections_for_other_routes(
     account = await account_factory()
     assert (await login_account(account)).status_code == 200
 
-    pool = db.engine.pool
+    engine = db.engine
+    assert engine is not None
+    pool = engine.pool
+    assert isinstance(pool, QueuePool)
     hasher = api_app.state.hasher
     slots = hasher.capacity_statistics().total_tokens
     request_count = pool.size() + api_app.state.settings.db.connection_max_overflow + 5

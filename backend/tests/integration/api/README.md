@@ -15,8 +15,10 @@ Run the full backend integration suite from the repository root:
 make integration-tests
 ```
 
-The command starts PostgreSQL from `docker-compose.test.yml`, waits for it to
-accept TCP connections on `127.0.0.1:55432`, and sets `TEST_DATABASE_URL`.
+The command starts PostgreSQL and Redis from `docker-compose.test.yml`, waits
+for both services, and sets `TEST_DATABASE_URL` and `TEST_REDIS_PORT` (Redis on
+`127.0.0.1:56379`). The API tests use Redis counters with a fresh signing key
+per run to isolate their keys.
 It stops the Compose project after the run, including on test failure.
 The same command runs in CI.
 

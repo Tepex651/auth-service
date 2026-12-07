@@ -4,6 +4,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies.rate_limit import AuthRateLimiterDep
 from app.clients.smtp_client import SMTPClient
 from app.containers.enums import ChallengeType
 from app.db.session import get_db_session
@@ -121,6 +122,7 @@ def get_auth_service(
     mfa_service: Annotated[MFAService, Depends(get_mfa_service)],
     challenge_service: Annotated[ChallengeService, Depends(get_challenge_service)],
     email_notification: Annotated[EmailNotification, Depends(get_email_notification)],
+    rate_limiter: AuthRateLimiterDep,
 ) -> AuthService:
     return AuthService(
         user_service=user_service,
@@ -128,6 +130,7 @@ def get_auth_service(
         email_notification=email_notification,
         mfa_service=mfa_service,
         challenge_service=challenge_service,
+        rate_limiter=rate_limiter,
     )
 
 

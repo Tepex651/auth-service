@@ -11,6 +11,7 @@ from starlette.exceptions import HTTPException
 
 from app.api.v1.schemas.responses.user import ResetPasswordResponse
 from app.exceptions.base import DomainException
+from app.exceptions.rate_limit import RateLimitExceeded
 
 logger = structlog.get_logger(__name__)
 
@@ -88,3 +89,14 @@ def domain_exception_handler(request: Request, exc: Exception) -> JSONResponse:
 
 def password_reset_delivery_exception_handler(_request: Request, _exc: Exception) -> JSONResponse:
     return JSONResponse(content=ResetPasswordResponse().model_dump(mode="json"))
+
+
+def rate_limit_exception_handler(_request: Request, exc: Exception) -> JSONResponse:
+    if not isinstance(exc, RateLimitExceeded):
+        raise exc
+    return build_error_response(
+        status_code=exc.http_status,
+        error_type=exc.error_type,
+        message=exc.get_message(),
+        headers={"Retry-After": str(exc.retry_after)},
+    )
