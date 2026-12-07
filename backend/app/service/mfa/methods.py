@@ -1,6 +1,8 @@
 from abc import ABC, abstractmethod
+from datetime import UTC, datetime
 
 import pyotp
+from pyotp.utils import strings_equal
 
 
 class MFAMethod(ABC):
@@ -11,7 +13,7 @@ class MFAMethod(ABC):
     def provisioning_uri(self, secret: str, user_email: str) -> str: ...
 
     @abstractmethod
-    def verify(self, secret: str, code: str) -> bool: ...
+    def match_step(self, secret: str, code: str) -> int | None: ...
 
 
 class TotpMethod(MFAMethod):
@@ -21,5 +23,11 @@ class TotpMethod(MFAMethod):
     def provisioning_uri(self, secret: str, user_email: str) -> str:
         return pyotp.TOTP(secret).provisioning_uri(name=user_email, issuer_name="IAM")
 
-    def verify(self, secret: str, code: str) -> bool:
-        return pyotp.TOTP(secret).verify(code, valid_window=1)
+    def match_step(self, secret: str, code: str) -> int | None:
+        totp = pyotp.TOTP(secret)
+        current_step = totp.timecode(datetime.now(UTC))
+        # If the digits match more than one step, claim the newest match.
+        for step in (current_step + 1, current_step, current_step - 1):
+            if step >= 0 and strings_equal(code, totp.generate_otp(step)):
+                return step
+        return None

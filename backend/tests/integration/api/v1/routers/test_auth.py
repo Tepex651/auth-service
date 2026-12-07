@@ -7,7 +7,6 @@ from threading import Event
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
-import pyotp
 import pytest
 from aiosmtplib.errors import SMTPConnectError
 from sqlalchemy import select
@@ -18,6 +17,7 @@ from app.containers.enums import ChallengeType, Environment
 from app.db import session as db
 from app.db.models.challenge import Challenge
 from app.repository.challenge import ChallengeRepository
+from app.repository.mfa.user_mfa import UserMFARepository
 from app.repository.token import TokenRepository
 from app.security.hasher import SecureHasher
 
@@ -434,7 +434,7 @@ async def test_refresh_issues_working_session(api_client, api_app, account_facto
 
 @pytest.mark.parametrize("with_mfa", [False, True], ids=["password", "mfa"])
 async def test_refresh_restores_session_after_access_token_expiry(
-    api_client, account_factory, login_account, mfa_account, access_token_factory, with_mfa
+    api_client, account_factory, login_account, mfa_account, access_token_factory, totp_clock, with_mfa
 ):
     if with_mfa:
         account, secret = mfa_account
@@ -455,7 +455,7 @@ async def test_refresh_restores_session_after_access_token_expiry(
         assert not restored.headers.get_list("set-cookie")
         restored = await api_client.post(
             "/api/v1/auth/mfa/verify",
-            json={"challenge_token": restored.json()["challenge_token"], "code": pyotp.TOTP(secret).now()},
+            json={"challenge_token": restored.json()["challenge_token"], "code": totp_clock.code(secret)},
         )
         assert restored.status_code == 200
     assert restored.cookies.get("access_token")
@@ -748,7 +748,7 @@ async def test_password_reset_unknown_email_has_same_public_response(
 
 @pytest.mark.parametrize("operation", ["change", "reset"])
 async def test_password_update_consumes_pending_challenges(
-    api_client, mfa_account, account_factory, email_token, operation
+    api_client, mfa_account, account_factory, email_token, totp_clock, operation
 ):
     account, secret = mfa_account
     other = await account_factory()
@@ -789,7 +789,7 @@ async def test_password_update_consumes_pending_challenges(
     for pending in (pending_login, pending_refresh, pending_disable):
         rejected = await api_client.post(
             "/api/v1/auth/mfa/verify",
-            json={"challenge_token": pending.json()["challenge_token"], "code": pyotp.TOTP(secret).now()},
+            json={"challenge_token": pending.json()["challenge_token"], "code": totp_clock.code(secret)},
         )
         assert rejected.status_code == 400
         assert rejected.json()["error"] == "challenge_already_consumed"
@@ -887,7 +887,7 @@ async def test_mfa_management_requires_session(api_client, action):
     assert (await api_client.post(f"/api/v1/auth/mfa/{action}")).status_code == 401
 
 
-async def test_mfa_setup_requires_correct_code(api_client, account_factory, login_account):
+async def test_mfa_setup_requires_correct_code(api_client, account_factory, login_account, totp_clock):
     account = await account_factory()
     await login_account(account)
     setup = await api_client.post("/api/v1/auth/mfa/enable")
@@ -899,12 +899,12 @@ async def test_mfa_setup_requires_correct_code(api_client, account_factory, logi
     )
     assert rejected.status_code == 400
     accepted = await api_client.post(
-        "/api/v1/auth/mfa/verify", json={"challenge_token": data["challenge_token"], "code": pyotp.TOTP(secret).now()}
+        "/api/v1/auth/mfa/verify", json={"challenge_token": data["challenge_token"], "code": totp_clock.code(secret)}
     )
     assert accepted.status_code == 200
     assert (await api_client.post("/api/v1/auth/mfa/enable")).status_code == 400
     replay = await api_client.post(
-        "/api/v1/auth/mfa/verify", json={"challenge_token": data["challenge_token"], "code": pyotp.TOTP(secret).now()}
+        "/api/v1/auth/mfa/verify", json={"challenge_token": data["challenge_token"], "code": totp_clock.code(secret)}
     )
     assert replay.status_code == 400
     api_client.cookies.clear()
@@ -914,7 +914,7 @@ async def test_mfa_setup_requires_correct_code(api_client, account_factory, logi
 
 
 @pytest.mark.parametrize("api_app", [Environment.DEV, Environment.PROD], indirect=True)
-async def test_mfa_login_completes_with_session(api_client, api_app, mfa_account):
+async def test_mfa_login_completes_with_session(api_client, api_app, mfa_account, totp_clock):
     secure = api_app.state.settings.app.env == Environment.PROD
     account, secret = mfa_account
     api_client.cookies.clear()
@@ -923,7 +923,7 @@ async def test_mfa_login_completes_with_session(api_client, api_app, mfa_account
     assert not started.headers.get_list("set-cookie")
     token = started.json()["challenge_token"]
     verified = await api_client.post(
-        "/api/v1/auth/mfa/verify", json={"challenge_token": token, "code": pyotp.TOTP(secret).now()}
+        "/api/v1/auth/mfa/verify", json={"challenge_token": token, "code": totp_clock.code(secret)}
     )
     assert verified.status_code == 200
     assert verified.cookies.get("access_token")
@@ -935,12 +935,12 @@ async def test_mfa_login_completes_with_session(api_client, api_app, mfa_account
     assert (await api_client.get("/api/v1/users/me")).status_code == 200
 
 
-async def test_mfa_login_challenge_completes_only_once(api_client, mfa_account):
+async def test_mfa_login_challenge_completes_only_once(api_client, mfa_account, totp_clock):
     account, secret = mfa_account
     api_client.cookies.clear()
     started = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
     assert started.status_code == 200
-    body = {"challenge_token": started.json()["challenge_token"], "code": pyotp.TOTP(secret).now()}
+    body = {"challenge_token": started.json()["challenge_token"], "code": totp_clock.code(secret)}
 
     responses = await gather(*(api_client.post("/api/v1/auth/mfa/verify", json=body) for _ in range(2)))
 
@@ -950,7 +950,7 @@ async def test_mfa_login_challenge_completes_only_once(api_client, mfa_account):
     rejected = next(response for response in responses if response.status_code != 200)
     assert (rejected.status_code, rejected.json()["error"]) in {
         (400, "challenge_already_consumed"),
-        (404, "challenge_not_found_or_consumed"),
+        (400, "invalid_mfa_code"),
     }
     assert not rejected.headers.get_list("set-cookie")
     replay = await api_client.post("/api/v1/auth/mfa/verify", json=body)
@@ -958,7 +958,69 @@ async def test_mfa_login_challenge_completes_only_once(api_client, mfa_account):
     assert replay.json()["error"] == "challenge_already_consumed"
 
 
-async def test_mfa_login_challenge_rejects_a_newly_blocked_account(api_client, mfa_account, account_state):
+async def test_same_totp_step_only_completes_one_of_two_challenges(
+    api_client, mfa_account, issue_challenge, totp_clock, monkeypatch
+):
+    account, secret = mfa_account
+    api_client.cookies.clear()
+    await api_client.get("/api/v1/auth/csrf")
+    first = await issue_challenge(account, ChallengeType.LOGIN)
+    second = await issue_challenge(account, ChallengeType.LOGIN)
+    assert first != second
+    code = totp_clock.code(secret)
+    bodies = [{"challenge_token": token, "code": code} for token in (first, second)]
+
+    barrier = Barrier(2)
+    accept_step = UserMFARepository.accept_totp_step
+
+    async def accept_concurrently(repository, factor_id, step):
+        await wait_for(barrier.wait(), timeout=3)
+        return await accept_step(repository, factor_id, step)
+
+    path = "/api/v1/auth/mfa/verify"
+    with monkeypatch.context() as patch:
+        patch.setattr(UserMFARepository, "accept_totp_step", accept_concurrently)
+        responses = await gather(*(api_client.post(path, json=body) for body in bodies))
+
+    assert sorted(reply.status_code for reply in responses) == [200, 400]
+    successful = next(reply for reply in responses if reply.status_code == 200)
+    assert successful.cookies.get("refresh_token")
+    rejected = next(reply for reply in responses if reply.status_code == 400)
+    assert rejected.json()["error"] == "invalid_mfa_code"
+    assert not rejected.headers.get_list("set-cookie")
+
+    pending = bodies[responses.index(rejected)]
+    totp_clock.advance()
+    old_code = await api_client.post(path, json=pending)
+    assert old_code.status_code == 400
+    assert old_code.json()["error"] == "invalid_mfa_code"
+    accepted = await api_client.post(path, json={**pending, "code": totp_clock.code(secret)})
+    assert accepted.status_code == 200
+    assert accepted.cookies.get("refresh_token")
+
+
+async def test_totp_step_can_be_retried_after_transaction_rollback(
+    api_client, mfa_account, issue_challenge, totp_clock, mocker
+):
+    account, secret = mfa_account
+    api_client.cookies.clear()
+    token = await issue_challenge(account, ChallengeType.LOGIN)
+    body = {"challenge_token": token, "code": totp_clock.code(secret)}
+    path = "/api/v1/auth/mfa/verify"
+
+    commit = mocker.patch.object(AsyncSession, "commit", side_effect=RuntimeError("Simulated commit failure"))
+    failed = await api_client.post(path, json=body)
+    assert failed.status_code == 500
+    assert not failed.headers.get_list("set-cookie")
+    commit.assert_awaited_once()
+    mocker.stop(commit)
+
+    retry = await api_client.post(path, json=body)
+    assert retry.status_code == 200
+    assert retry.cookies.get("refresh_token")
+
+
+async def test_mfa_login_challenge_rejects_a_newly_blocked_account(api_client, mfa_account, account_state, totp_clock):
     account, secret = mfa_account
     api_client.cookies.clear()
     started = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
@@ -967,7 +1029,7 @@ async def test_mfa_login_challenge_rejects_a_newly_blocked_account(api_client, m
     await account_state(account, active=False)
     response = await api_client.post(
         "/api/v1/auth/mfa/verify",
-        json={"challenge_token": started.json()["challenge_token"], "code": pyotp.TOTP(secret).now()},
+        json={"challenge_token": started.json()["challenge_token"], "code": totp_clock.code(secret)},
     )
 
     assert response.status_code == 403
@@ -975,7 +1037,7 @@ async def test_mfa_login_challenge_rejects_a_newly_blocked_account(api_client, m
     assert not response.headers.get_list("set-cookie")
 
 
-async def test_mfa_refresh_requires_verification_before_issuing_session(api_client, mfa_account):
+async def test_mfa_refresh_requires_verification_before_issuing_session(api_client, mfa_account, totp_clock):
     account, secret = mfa_account
     original_refresh = api_client.cookies["refresh_token"]
     response = await api_client.post("/api/v1/auth/refresh")
@@ -997,23 +1059,25 @@ async def test_mfa_refresh_requires_verification_before_issuing_session(api_clie
     assert login.status_code == 200
     other_session = await api_client.post(
         "/api/v1/auth/mfa/verify",
-        json={"challenge_token": login.json()["challenge_token"], "code": pyotp.TOTP(secret).now()},
+        json={"challenge_token": login.json()["challenge_token"], "code": totp_clock.code(secret)},
     )
     assert other_session.status_code == 200
     other_refresh = other_session.cookies["refresh_token"]
 
+    totp_clock.advance()
     verified = await api_client.post(
         "/api/v1/auth/mfa/verify",
-        json={"challenge_token": challenge_token, "code": pyotp.TOTP(secret).now()},
+        json={"challenge_token": challenge_token, "code": totp_clock.code(secret)},
     )
     assert verified.status_code == 200
     assert verified.cookies.get("access_token")
     new_refresh = verified.cookies["refresh_token"]
     assert new_refresh != original_refresh
 
+    totp_clock.advance()
     still_pending = await api_client.post(
         "/api/v1/auth/mfa/verify",
-        json={"challenge_token": pending.json()["challenge_token"], "code": pyotp.TOTP(secret).now()},
+        json={"challenge_token": pending.json()["challenge_token"], "code": totp_clock.code(secret)},
     )
     assert still_pending.status_code == 401
     assert not still_pending.headers.get_list("set-cookie")
@@ -1029,7 +1093,7 @@ async def test_mfa_refresh_requires_verification_before_issuing_session(api_clie
 
 
 @pytest.mark.parametrize("operation", ["logout", "reuse"])
-async def test_pending_mfa_refresh_cannot_restore_revoked_family(api_client, mfa_account, operation):
+async def test_pending_mfa_refresh_cannot_restore_revoked_family(api_client, mfa_account, totp_clock, operation):
     _, secret = mfa_account
     original = api_client.cookies["refresh_token"]
 
@@ -1041,11 +1105,12 @@ async def test_pending_mfa_refresh_cannot_restore_revoked_family(api_client, mfa
     async def verify(token):
         return await api_client.post(
             "/api/v1/auth/mfa/verify",
-            json={"challenge_token": token, "code": pyotp.TOTP(secret).now()},
+            json={"challenge_token": token, "code": totp_clock.code(secret)},
         )
 
     if operation == "reuse":
         assert (await verify(await challenge())).status_code == 200
+        totp_clock.advance()
     pending = await challenge()
 
     if operation == "logout":
@@ -1070,7 +1135,7 @@ async def test_mfa_disable_does_not_disclose_existing_secret(api_client, mfa_acc
     assert secret not in response.text
 
 
-async def test_mfa_disable_requires_code_and_allows_password_login(api_client, mfa_account):
+async def test_mfa_disable_requires_code_and_allows_password_login(api_client, mfa_account, totp_clock):
     account, secret = mfa_account
     requested = await api_client.post("/api/v1/auth/mfa/disable")
     assert requested.status_code == 200
@@ -1083,7 +1148,7 @@ async def test_mfa_disable_requires_code_and_allows_password_login(api_client, m
     )
     assert "challenge_token" in still_protected.json()
     good = await api_client.post(
-        "/api/v1/auth/mfa/verify", json={"challenge_token": token, "code": pyotp.TOTP(secret).now()}
+        "/api/v1/auth/mfa/verify", json={"challenge_token": token, "code": totp_clock.code(secret)}
     )
     assert good.status_code == 200
     logged_in = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
@@ -1093,7 +1158,7 @@ async def test_mfa_disable_requires_code_and_allows_password_login(api_client, m
 
 @pytest.mark.parametrize("factor_state", ["replaced", "unconfirmed"])
 async def test_mfa_disable_requires_the_original_enabled_factor(
-    api_client, mfa_account, mfa_factor_state, factor_state
+    api_client, mfa_account, mfa_factor_state, totp_clock, factor_state
 ):
     account, secret = mfa_account
     requested = await api_client.post("/api/v1/auth/mfa/disable")
@@ -1105,19 +1170,19 @@ async def test_mfa_disable_requires_the_original_enabled_factor(
 
     response = await api_client.post(
         "/api/v1/auth/mfa/verify",
-        json={"challenge_token": requested.json()["challenge_token"], "code": pyotp.TOTP(secret).now()},
+        json={"challenge_token": requested.json()["challenge_token"], "code": totp_clock.code(secret)},
     )
 
     assert response.status_code == 400
     assert response.json()["error"] == "invalid_mfa_code"
 
 
-async def test_mfa_disable_rejects_a_legacy_unbound_challenge(api_client, mfa_account, issue_challenge):
+async def test_mfa_disable_rejects_a_legacy_unbound_challenge(api_client, mfa_account, issue_challenge, totp_clock):
     account, secret = mfa_account
     token = await issue_challenge(account, ChallengeType.MFA_DISABLE)
 
     response = await api_client.post(
-        "/api/v1/auth/mfa/verify", json={"challenge_token": token, "code": pyotp.TOTP(secret).now()}
+        "/api/v1/auth/mfa/verify", json={"challenge_token": token, "code": totp_clock.code(secret)}
     )
 
     assert response.status_code == 400

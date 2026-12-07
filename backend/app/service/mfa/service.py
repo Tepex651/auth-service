@@ -55,7 +55,10 @@ class MFAService:
             return False
 
         secret = self.encryption.decrypt(factor.secret)
-        return self.mfa_method.verify(secret, code)
+        step = self.mfa_method.match_step(secret, code)
+        if step is None:
+            return False
+        return await self.repository.accept_totp_step(factor.id, step)
 
     async def get_provisioning_uri(self, user_id: UUID, email: EmailStr) -> str:
         if not (user_mfa_secret := await self.repository.get_by_user_id(user_id)):

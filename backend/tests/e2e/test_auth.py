@@ -19,6 +19,11 @@ def assert_session(response: Response) -> None:
     assert response.cookies.get("refresh_token")
 
 
+async def next_totp_step(authenticator: pyotp.TOTP, previous_step: int) -> int:
+    await sleep(max(0, (previous_step + 1) * authenticator.interval - time()))
+    return int(time()) // authenticator.interval
+
+
 async def test_auth_flow(client, account):
     signed_in = await login(client, account)
     assert_session(signed_in)
@@ -84,8 +89,10 @@ async def test_mfa_enrollment_login_and_disable(client, account):
     enrollment = setup.json()
     authenticator = pyotp.parse_uri(enrollment["uri"])
     assert isinstance(authenticator, pyotp.TOTP)
+    step = int(time()) // authenticator.interval
     verified = await client.post(
-        f"{AUTH}/mfa/verify", json={"challenge_token": enrollment["challenge_token"], "code": authenticator.now()}
+        f"{AUTH}/mfa/verify",
+        json={"challenge_token": enrollment["challenge_token"], "code": authenticator.generate_otp(step)},
     )
     assert verified.status_code == 200, verified.text
 
@@ -94,8 +101,10 @@ async def test_mfa_enrollment_login_and_disable(client, account):
     assert challenge.status_code == 200, challenge.text
     assert not challenge.headers.get_list("set-cookie")
     assert (await client.get(ME)).status_code == 401
+    step = await next_totp_step(authenticator, step)
     signed_in = await client.post(
-        f"{AUTH}/mfa/verify", json={"challenge_token": challenge.json()["challenge_token"], "code": authenticator.now()}
+        f"{AUTH}/mfa/verify",
+        json={"challenge_token": challenge.json()["challenge_token"], "code": authenticator.generate_otp(step)},
     )
     assert_session(signed_in)
     assert (await client.get(ME)).status_code == 200
@@ -103,8 +112,10 @@ async def test_mfa_enrollment_login_and_disable(client, account):
     disable = await client.post(f"{AUTH}/mfa/disable")
     assert disable.status_code == 200, disable.text
     assert set(disable.json()) == {"challenge_token"}
+    step = await next_totp_step(authenticator, step)
     disabled = await client.post(
-        f"{AUTH}/mfa/verify", json={"challenge_token": disable.json()["challenge_token"], "code": authenticator.now()}
+        f"{AUTH}/mfa/verify",
+        json={"challenge_token": disable.json()["challenge_token"], "code": authenticator.generate_otp(step)},
     )
     assert disabled.status_code == 200, disabled.text
 

@@ -54,6 +54,24 @@ class Account:
 
 
 @dataclass
+class TotpClock:
+    now: datetime
+
+    def code(self, secret: str) -> str:
+        return pyotp.TOTP(secret).at(self.now)
+
+    def advance(self) -> None:
+        self.now += timedelta(seconds=30)
+
+
+@pytest.fixture
+def totp_clock(mocker):
+    clock = TotpClock(datetime(2026, 1, 1, tzinfo=UTC))
+    mocker.patch("app.service.mfa.methods.datetime").now.side_effect = lambda _: clock.now
+    return clock
+
+
+@dataclass
 class TestData:
     emails: set[str] = field(default_factory=set)
     permission_ids: set[int] = field(default_factory=set)
@@ -369,7 +387,7 @@ def permission_factory(test_data, session_factory):
 
 
 @pytest_asyncio.fixture(scope="function", loop_scope="session")
-async def mfa_account(account_factory, login_account, api_client):
+async def mfa_account(account_factory, login_account, api_client, totp_clock):
     account = await account_factory()
     await login_account(account)
     setup = await api_client.post("/api/v1/auth/mfa/enable")
@@ -377,7 +395,8 @@ async def mfa_account(account_factory, login_account, api_client):
     secret = parse_qs(urlsplit(setup.json()["uri"]).query)["secret"][0]
     confirmed = await api_client.post(
         "/api/v1/auth/mfa/verify",
-        json={"challenge_token": setup.json()["challenge_token"], "code": pyotp.TOTP(secret).now()},
+        json={"challenge_token": setup.json()["challenge_token"], "code": totp_clock.code(secret)},
     )
     assert confirmed.status_code == 200, confirmed.text
+    totp_clock.advance()
     return account, secret

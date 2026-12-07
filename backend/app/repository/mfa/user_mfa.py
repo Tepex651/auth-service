@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.db.models.user_mfa import UserMFA
@@ -32,6 +32,19 @@ class UserMFARepository(BaseRepository[UserMFA]):
         stmt = update(UserMFA).where(UserMFA.user_id == user_id).values(enabled=enabled).returning(UserMFA.id)
         result = await self.session.execute(stmt)
 
+        return result.scalar_one_or_none() is not None
+
+    async def accept_totp_step(self, factor_id: UUID, step: int) -> bool:
+        stmt = (
+            update(UserMFA)
+            .where(
+                UserMFA.id == factor_id,
+                or_(UserMFA.last_accepted_totp_step.is_(None), UserMFA.last_accepted_totp_step < step),
+            )
+            .values(last_accepted_totp_step=step)
+            .returning(UserMFA.id)
+        )
+        result = await self.session.execute(stmt)
         return result.scalar_one_or_none() is not None
 
     async def delete_by_user_id(self, user_id: UUID):
