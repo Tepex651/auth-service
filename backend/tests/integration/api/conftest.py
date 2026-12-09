@@ -116,8 +116,6 @@ def migrated_database():
                 "DB_PASSWORD": url.password or "",
                 "DB_NAME": name,
                 "PGOPTIONS": "-c search_path=public",
-                "BOOTSTRAP_ADMIN_PASSWORD": "test-only-bootstrap-admin-password",
-                "BOOTSTRAP_USER_PASSWORD": "test-only-bootstrap-user-password",
             },
         ):
             command.upgrade(config, "head")

@@ -21,6 +21,14 @@ Compose starts PostgreSQL, runs the Alembic migrations, and starts the backend, 
 
 Register in the web app, open the verification link in Mailpit, then sign in to view your profile. Mailpit also captures password reset emails.
 
+After migrations, install `uv` on the host and run this command from the repository root to create an administrator. The command prompts for an email and a password, then marks the account as confirmed. Use an address whose ownership you have verified.
+
+```sh
+make create-admin
+```
+
+The username comes from the part of the email before `@`. The command runs on the host and uses `DB_HOST` and `DB_PORT` from `.env`. Local Compose publishes PostgreSQL on `127.0.0.1`. If the host port is already in use, set `DB_PORT` in `.env` to a free port before starting Compose.
+
 Use `make ps` to check service status, `make logs` to follow the logs, and `make down` to stop the stack.
 
 ## Project layout

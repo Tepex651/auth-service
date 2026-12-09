@@ -6,7 +6,7 @@ TEST_DB_URL := postgresql://auth_test:auth_test@127.0.0.1:55432/auth_service_tes
 TEST_REDIS_PORT := 56379
 BACKEND_TARGETS := unit-tests e2e-tests lint format coverage migrate run clean
 
-.PHONY: up setup-local down down-volumes build restart logs ps help integration-tests $(BACKEND_TARGETS)
+.PHONY: up setup-local down down-volumes build restart logs ps help create-admin integration-tests $(BACKEND_TARGETS)
 
 up:
 	$(DC) up -d
@@ -31,10 +31,13 @@ logs:
 ps:
 	$(DC) ps
 
-run migrate: export UV_ENV_FILE := $(abspath $(ENV_FILE))
+run migrate create-admin: export UV_ENV_FILE := $(abspath $(ENV_FILE))
 
 $(BACKEND_TARGETS):
 	$(MAKE) -C backend $@
+
+create-admin:
+	@cd backend && uv run --locked python -m app.cli create-admin
 
 integration-tests:
 	@set -e; trap '$(TEST_DC) down || exit 1' EXIT; \
@@ -51,5 +54,6 @@ help:
 	@echo "  make restart         - Restart services"
 	@echo "  make logs            - Follow logs"
 	@echo "  make ps              - Show service status"
+	@echo "  make create-admin    - Create a confirmed administrator from the host"
 	@echo "  make integration-tests - Run backend integration tests with isolated PostgreSQL and Redis"
 	@echo "  Backend commands: $(BACKEND_TARGETS)"

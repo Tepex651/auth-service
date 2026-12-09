@@ -54,10 +54,11 @@ class UserService:
 
         return user
 
-    async def create_user(self, username: str, password: SecretStr, email: EmailStr) -> User:
-        # default role `user`
-        if not (role := await self.role_repository.get_by_name("user")):
-            self.logger.warning("Role not found", username=username, role_name="user")
+    async def create_user(
+        self, username: str, password: SecretStr, email: EmailStr, *, role: Roles = Roles.USER
+    ) -> User:
+        if not (user_role := await self.role_repository.get_by_name(role.value)):
+            self.logger.warning("Role not found", username=username, role_name=role.value)
             raise RoleNotFound()
 
         hashed_password = await self.hasher.hash(password.get_secret_value())
@@ -66,10 +67,10 @@ class UserService:
             username=username,
             hashed_password=hashed_password,
             email=email,
-            role_id=role.id,
+            role_id=user_role.id,
         )
         if user is None:
-            self.logger.warning("Email already registered", username=username, role_name=role.name)
+            self.logger.warning("Email already registered", username=username, role_name=user_role.name)
             raise UserAlreadyExists()
 
         return user

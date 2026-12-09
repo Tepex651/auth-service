@@ -125,16 +125,19 @@ async def test_authenticate_inactive_account(
 
 
 ################################# TEST CREATE USER #################################
+@pytest.mark.parametrize(("role_kwargs", "expected_role"), [({}, Roles.USER), ({"role": Roles.ADMIN}, Roles.ADMIN)])
 async def test_create_user_success(
     user_service: UserService,
     user_repository,
     role_repository,
     hasher,
+    role_kwargs,
+    expected_role,
 ):
     username = "newuser"
     password = "newpassword"
     email = "test@test.com"
-    role_name = Roles.USER.value
+    role_name = expected_role.value
     role = Role(
         id=1,
         name=role_name,
@@ -155,9 +158,10 @@ async def test_create_user_success(
         username=username,
         password=SecretStr(password),
         email=email,
+        **role_kwargs,
     )
 
-    role_repository.get_by_name.assert_awaited_once_with("user")
+    role_repository.get_by_name.assert_awaited_once_with(role_name)
     hasher.hash.assert_awaited_once_with(password)
     user_repository.insert.assert_awaited_once_with(
         username=username,
