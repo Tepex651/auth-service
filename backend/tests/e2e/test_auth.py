@@ -20,8 +20,10 @@ def assert_session(response: Response) -> None:
 
 
 async def next_totp_step(authenticator: pyotp.TOTP, previous_step: int) -> int:
-    await sleep(max(0, (previous_step + 1) * authenticator.interval - time()))
-    return int(time()) // authenticator.interval
+    ready_at = (previous_step + 1) * authenticator.interval + 0.05
+    while (now := time()) < ready_at:
+        await sleep(ready_at - now)
+    return int(now) // authenticator.interval
 
 
 async def test_auth_flow(client, account):

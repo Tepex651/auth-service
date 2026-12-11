@@ -22,6 +22,7 @@ class AppSettings(SettingsBase):
     name: str = "Auth Service"
     app_host: str
     app_port: str
+    public_base_url: str = "https://auth.localhost"
     browser_origins: list[str] | None = None
 
     encryption_current_key: str
@@ -52,7 +53,7 @@ class AppSettings(SettingsBase):
             return self.browser_origins
         if self.env == Environment.PROD:
             return []
-        return ["http://auth.localhost", "http://localhost:8000", "http://localhost:5173"]
+        return ["https://auth.localhost", "http://localhost:8000"]
 
     @model_validator(mode="after")
     def validate_security(self):

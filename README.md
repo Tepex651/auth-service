@@ -4,19 +4,36 @@ Auth Service is a FastAPI backend and a Vue web app for registration, email veri
 
 ## Run locally
 
-Install Docker with Docker Compose and `make`. On first setup, run both commands from the repository root.
+Install Docker Engine 25 or later with Docker Compose, `make`, and OpenSSL. From the repository root:
 
 ```sh
 cp .env.example .env
-make setup-local
+make up
 ```
 
-Compose starts PostgreSQL, runs the Alembic migrations, and starts the backend, frontend, nginx, and Mailpit. The example environment contains settings for local development.
+`make up` waits for infrastructure, applies Alembic migrations, and waits for nginx to serve the API over HTTPS. The first run creates a self-signed certificate and key, `auth.localhost.crt` and `auth.localhost.key`, in `nginx/.local-tls/`. Trust the certificate locally to open the site without a browser warning. Run `make migrate` when you only need to update the schema.
+
+After pulling changes, rebuild the application images before starting the updated stack:
+
+```sh
+make build
+```
+
+If `frontend/package-lock.json` changed, refresh the frontend's dependency volume before starting the updated stack:
+
+```sh
+docker compose stop frontend
+docker compose run --rm --no-deps frontend npm ci
+```
+
+Then run `make up`. The one-off `npm ci` writes to the same dependency volume that Vite uses in Compose.
+
+Compose and the host-side test and administration commands share the root `.env`. In an existing `.env`, set `PUBLIC_BASE_URL=https://auth.localhost` and add `https://auth.localhost` to `BROWSER_ORIGINS` before using the HTTPS endpoint.
 
 | Service | Local address |
 | --- | --- |
-| Web app | [http://auth.localhost](http://auth.localhost) |
-| API base | `http://auth.localhost/api/v1` |
+| Web app | [https://auth.localhost](https://auth.localhost) |
+| API base | `https://auth.localhost/api/v1` |
 | Mailpit inbox | [http://localhost:8025](http://localhost:8025) |
 
 Register in the web app, open the verification link in Mailpit, then sign in to view your profile. Mailpit also captures password reset emails.
@@ -29,7 +46,7 @@ make create-admin
 
 The username comes from the part of the email before `@`. The command runs on the host and uses `DB_HOST` and `DB_PORT` from `.env`. Local Compose publishes PostgreSQL on `127.0.0.1`. If the host port is already in use, set `DB_PORT` in `.env` to a free port before starting Compose.
 
-Use `make ps` to check service status, `make logs` to follow the logs, and `make down` to stop the stack.
+Use `make ps` to check service status, `make logs` to follow the logs, and `make down` to stop the stack. `make restart` restarts only running containers.
 
 ## Project layout
 
@@ -95,13 +112,11 @@ Install `uv` for the backend commands and run them from the repository root. [uv
 ```sh
 (cd backend && uv sync --locked)
 make unit-tests
+make up
 make integration-tests
+make e2e-tests
 ```
 
-The integration target starts and removes its own PostgreSQL test container. See the [integration test guide](backend/tests/integration/api/README.md) for running a subset or supplying a separate test database.
+The integration tests use the local `DB_NAME` and Redis. Run `make migrate` if the schema is new or has changed. Most tests roll back their transaction. Tests that exercise concurrent commits remove their own accounts afterward. See the [integration test guide](backend/tests/integration/api/README.md) for selective runs.
 
-Run the end-to-end suite against the running Compose stack and Mailpit.
-
-```sh
-BASE_URL=http://auth.localhost make e2e-tests
-```
+E2E uses `PUBLIC_BASE_URL` from `.env` and removes its accounts, related rows, and Mailpit messages at teardown. If your system resolver cannot find `auth.localhost`, add `127.0.0.1 auth.localhost` to the hosts file. CI starts the full stack with `make up` and runs integration and E2E in one job, with E2E going through nginx. Coverage still runs if E2E fails.

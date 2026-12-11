@@ -5,6 +5,8 @@ from http.cookies import SimpleCookie
 
 import pytest
 
+from tests.settings import DEFAULT_TEST_PASSWORD
+
 from app.containers.enums import Environment
 
 pytestmark = [pytest.mark.postgres, pytest.mark.asyncio(loop_scope="session")]
@@ -42,7 +44,15 @@ async def test_profile_uses_cookie_identity_and_filters_secrets(api_client, acco
     ],
 )
 async def test_me_rejects_invalid_sessions(
-    api_client, account_factory, access_token_factory, account_state, delete_account, method, path, state, status
+    api_client,
+    account_factory,
+    access_token_factory,
+    account_state,
+    delete_account,
+    method,
+    path,
+    state,
+    status,
 ):
     account = await account_factory()
     options = {}
@@ -66,7 +76,7 @@ async def test_me_rejects_invalid_sessions(
     elif state == "unverified":
         await account_state(account, email_confirmed=False)
     new_password = "blocked-new-password"
-    body = {"old_password": account.password, "new_password": new_password} if method == "POST" else None
+    body = {"old_password": DEFAULT_TEST_PASSWORD, "new_password": new_password} if method == "POST" else None
 
     response = await api_client.request(method, path, json=body)
 
@@ -87,7 +97,7 @@ async def test_me_rejects_invalid_sessions(
         rejected = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": new_password})
         assert rejected.status_code == 401
         accepted = await api_client.post(
-            "/api/v1/auth/login", json={"email": account.email, "password": account.password}
+            "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
         )
         assert accepted.status_code == 200
         assert accepted.cookies.get("access_token")
@@ -101,7 +111,7 @@ async def test_password_change_replaces_credentials_and_session(api_client, acco
 
     response = await api_client.post(
         "/api/v1/users/me/password",
-        json={"old_password": account.password, "new_password": "changed-password", "user_id": str(other.id)},
+        json={"old_password": DEFAULT_TEST_PASSWORD, "new_password": "changed-password", "user_id": str(other.id)},
     )
 
     assert response.status_code == 200
@@ -115,7 +125,9 @@ async def test_password_change_replaces_credentials_and_session(api_client, acco
     api_client.cookies.set("refresh_token", old_refresh)
     assert (await api_client.post("/api/v1/auth/refresh")).status_code == 401
     api_client.cookies.clear()
-    denied = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+    denied = await api_client.post(
+        "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+    )
     assert denied.status_code == 401
     accepted = await api_client.post(
         "/api/v1/auth/login", json={"email": account.email, "password": "changed-password"}
@@ -152,7 +164,7 @@ async def test_password_change_cookie_attributes(api_client, api_app, account_fa
     await login_account(account)
 
     response = await api_client.post(
-        "/api/v1/users/me/password", json={"old_password": account.password, "new_password": "changed-password"}
+        "/api/v1/users/me/password", json={"old_password": DEFAULT_TEST_PASSWORD, "new_password": "changed-password"}
     )
 
     assert response.status_code == 200

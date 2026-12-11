@@ -2,6 +2,8 @@ from http.cookies import SimpleCookie
 
 import pytest
 
+from tests.settings import DEFAULT_TEST_PASSWORD
+
 from app.containers.enums import Environment
 
 pytestmark = [pytest.mark.postgres, pytest.mark.asyncio(loop_scope="session")]
@@ -42,7 +44,7 @@ async def test_disallowed_origin_cannot_change_password(api_client, account_fact
     headers = {"X-CSRF-Token": token}
     if origin is not None:
         headers["Origin"] = origin
-    body = {"old_password": account.password, "new_password": "replacement-password"}
+    body = {"old_password": DEFAULT_TEST_PASSWORD, "new_password": "replacement-password"}
     request = api_client.build_request("POST", "/api/v1/users/me/password", headers=headers, json=body)
 
     rejected = await api_client.send(request)

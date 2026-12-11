@@ -4,8 +4,9 @@ from app.clients.smtp_client import SMTPClient
 
 
 class EmailNotification:
-    def __init__(self, email_client: SMTPClient) -> None:
+    def __init__(self, email_client: SMTPClient, public_base_url: str) -> None:
         self.email_client = email_client
+        self.public_base_url = public_base_url.rstrip("/")
 
     def _build_message(self, subject: str, to: str, body: str) -> EmailMessage:
         message = EmailMessage()
@@ -20,7 +21,7 @@ class EmailNotification:
         message = self._build_message(
             subject="Reset your password",
             to=to,
-            body=f"Click the link to reset your password: http://auth.localhost/reset-password/confirm?token={token}",
+            body=f"Click the link to reset your password: {self.public_base_url}/reset-password/confirm?token={token}",
         )
         await self.email_client.send(message)
 
@@ -28,6 +29,6 @@ class EmailNotification:
         message = self._build_message(
             subject="Verify your email address",
             to=to,
-            body=f"Click the link to verify your email: http://auth.localhost/confirm-email?token={token}",
+            body=f"Click the link to verify your email: {self.public_base_url}/confirm-email?token={token}",
         )
         await self.email_client.send(message)

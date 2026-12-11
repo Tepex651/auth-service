@@ -8,8 +8,11 @@ from httpx import ASGITransport
 from redis.asyncio import Redis
 from redis.exceptions import ConnectionError
 
+from tests.settings import DEFAULT_TEST_PASSWORD
+
 from app.api.dependencies.service import get_email_notification
 from app.containers.enums import ChallengeType
+from app.db.session import get_db_session
 from app.exceptions.user import UserNotFound
 from app.notification.email_notification import EmailNotification
 from app.service.user_service import UserService
@@ -39,7 +42,11 @@ async def rate_limited_backends(api_app, mailbox):
     first_app, second_app = create_app(settings), create_app(settings)
     async with AsyncExitStack() as stack:
         for app in (first_app, second_app):
-            app.dependency_overrides[get_email_notification] = lambda: EmailNotification(email_client=mailbox)
+            if get_db_session in api_app.dependency_overrides:
+                app.dependency_overrides[get_db_session] = api_app.dependency_overrides[get_db_session]
+            app.dependency_overrides[get_email_notification] = lambda: EmailNotification(
+                email_client=mailbox, public_base_url=settings.app.public_base_url
+            )
             await stack.enter_async_context(app.router.lifespan_context(app))
 
         async def connect(app, ip):
@@ -64,6 +71,7 @@ def assert_throttled(response, window):
     assert 1 <= int(response.headers["Retry-After"]) <= window
 
 
+@pytest.mark.usefixtures("concurrent_session_factory")
 async def test_login_limits_are_shared_across_backends(rate_limited_backends):
     first, second, other_ip = rate_limited_backends
     body = {"email": "rate-limit-login@example.com", "password": "wrong-password"}
@@ -192,7 +200,7 @@ async def test_redis_outage_only_blocks_limited_operations(
     mocker.patch.object(Redis, "eval", side_effect=ConnectionError)
 
     requests = [
-        (f"{AUTH}/login", {"email": account.email, "password": account.password}),
+        (f"{AUTH}/login", {"email": account.email, "password": DEFAULT_TEST_PASSWORD}),
         (f"{AUTH}/mfa/verify", {"challenge_token": challenge, "code": "000000"}),
         (f"{AUTH}/refresh", None),
         (f"{AUTH}/reset-password", {"email": account.email}),

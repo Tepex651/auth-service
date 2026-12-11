@@ -98,16 +98,19 @@ async def test_admin_can_read_another_user(api_client, account_factory, access_t
 
 async def test_admin_list_paginates_and_counts_users(api_client, account_factory, access_token_factory):
     admin = await account_factory(role="admin")
-    target = await account_factory()
     api_client.cookies.set("access_token", access_token_factory(admin, is_admin=True))
-    full = await api_client.get("/api/v1/users", params={"limit": 100, "sort_by": "username"})
-    assert full.status_code == 200, full.text
-    assert full.json()["count"] == len(full.json()["data"])
-    assert {str(admin.id), str(target.id)} <= {user["id"] for user in full.json()["data"]}
-    page = await api_client.get("/api/v1/users", params={"limit": 1, "offset": 1, "sort_by": "username"})
+    before = await api_client.get("/api/v1/users", params={"limit": 1})
+    assert before.status_code == 200, before.text
+    await account_factory()
+
+    first = await api_client.get("/api/v1/users", params={"limit": 2, "sort_by": "id"})
+    assert first.status_code == 200, first.text
+    assert first.json()["count"] == before.json()["count"] + 1
+    assert len(first.json()["data"]) == 2
+    page = await api_client.get("/api/v1/users", params={"limit": 1, "offset": 1, "sort_by": "id"})
     assert page.status_code == 200
-    assert page.json()["count"] == full.json()["count"]
-    assert page.json()["data"] == full.json()["data"][1:2]
+    assert page.json()["count"] == first.json()["count"]
+    assert page.json()["data"] == first.json()["data"][1:2]
 
 
 @pytest.mark.parametrize("operation", ["role", "active"])

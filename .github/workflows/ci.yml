@@ -16,31 +16,64 @@ jobs:
 
   unit-tests:
     runs-on: ubuntu-latest
+    outputs:
+      coverage: ${{ steps.coverage.outcome }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-uv-env
       - run: make unit-tests
 
       - uses: actions/upload-artifact@v4
+        id: coverage
         with:
           name: coverage-unit
           include-hidden-files: True
           path: backend/.coverage.*
+          if-no-files-found: error
 
   integration-tests:
+    name: Integration and E2E tests
     runs-on: ubuntu-latest
+    outputs:
+      coverage: ${{ steps.coverage.outcome }}
+    env:
+      COMPOSE_PROJECT_NAME: auth-service-ci
+      E2E_BASE_URL: https://auth.localhost
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-uv-env
+
+      - name: Start test stack
+        run: |
+          cp .env.example .env
+          printf '127.0.0.1 auth.localhost\n' | sudo tee -a /etc/hosts > /dev/null
+          make up
 
       - name: Run integration tests
         run: make integration-tests
 
       - uses: actions/upload-artifact@v4
+        id: coverage
         with:
           name: coverage-integration
           include-hidden-files: True
           path: backend/.coverage.*
+          if-no-files-found: error
+
+      - name: Run HTTP E2E tests
+        run: make e2e-tests
+
+      - name: Clean up test infrastructure
+        if: always()
+        env:
+          PRINT_STACK_LOGS: ${{ failure() }}
+        run: |
+          if [ -f .env ]; then
+            if [ "$PRINT_STACK_LOGS" = true ]; then
+              docker compose --env-file .env logs --no-color backend nginx || true
+            fi
+            make down-volumes
+          fi
 
   frontend:
     runs-on: ubuntu-latest
@@ -68,6 +101,7 @@ jobs:
   coverage-report:
     runs-on: ubuntu-latest
     needs: [unit-tests, integration-tests]
+    if: ${{ !cancelled() && needs.unit-tests.outputs.coverage == 'success' && needs.integration-tests.outputs.coverage == 'success' }}
 
     steps:
       - uses: actions/checkout@v4

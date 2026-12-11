@@ -35,18 +35,9 @@ cp .env.example .env
 (cd backend && uv sync)
 ```
 
-3. Start the development stack from the repository root:
-
-```sh
-make setup-local
-make logs
-```
-
-Compose runs database migrations before starting the backend.
-
-With a reachable PostgreSQL instance, `make migrate` applies migrations and
-`make run` starts the backend locally. Run both from the repository root.
-They load the root `.env` by default. Set `ENV_FILE` to use a different file.
+3. Run `make up` from the repository root. It applies migrations before starting
+the app at `https://auth.localhost`. See the [local development guide](../README.md#run-locally)
+for certificate setup.
 
 ## Tests
 
@@ -54,23 +45,16 @@ Run these commands from the repository root:
 
 ```sh
 make unit-tests
+make up
 make integration-tests
+make e2e-tests
 ```
 
-`make integration-tests` starts an isolated PostgreSQL container, waits for it to
-be ready, supplies `TEST_DATABASE_URL`, and removes the container after the run.
-See the [integration test README](tests/integration/api/README.md) for manual runs.
+Integration uses the migrated local `DB_NAME`. See the
+[integration test README](tests/integration/api/README.md) for selective runs.
 
-Run E2E tests against a running test deployment with Mailpit. For the local
-Compose stack, run from the repository root:
-
-```sh
-BASE_URL=http://auth.localhost make e2e-tests
-```
-
-The defaults are `http://localhost:8000` for `BASE_URL` and
-`http://localhost:8025` for `BASE_MAIL_URL`. Each test registers its own account.
-The access-token expiry test waits for the configured access-cookie lifetime.
+With the application running locally, run `make e2e-tests` against its API.
+Each test registers its own account and removes its data at teardown.
 
 ## Architecture & Flows
 

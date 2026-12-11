@@ -13,6 +13,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.pool import QueuePool
 
+from tests.settings import DEFAULT_TEST_PASSWORD
+
 from app.containers.enums import ChallengeType, Environment
 from app.db import session as db
 from app.db.models.challenge import Challenge
@@ -215,7 +217,14 @@ async def test_registration_field_length_matches_database(
 )
 @pytest.mark.parametrize("operation", ["register", "change", "reset"])
 async def test_new_password_policy(
-    api_client, account_factory, login_account, email_token, registration_payload, operation, password, reason
+    api_client,
+    account_factory,
+    login_account,
+    email_token,
+    registration_payload,
+    operation,
+    password,
+    reason,
 ):
     if operation == "register":
         email = registration_payload["email"]
@@ -226,7 +235,7 @@ async def test_new_password_policy(
         if operation == "change":
             await login_account(account)
             response = await api_client.post(
-                "/api/v1/users/me/password", json={"old_password": account.password, "new_password": password}
+                "/api/v1/users/me/password", json={"old_password": DEFAULT_TEST_PASSWORD, "new_password": password}
             )
         else:
             assert (await api_client.post("/api/v1/auth/reset-password", json={"email": email})).status_code == 200
@@ -329,6 +338,7 @@ async def test_login_unknown_email_and_wrong_password_have_same_public_error(api
     assert not unknown.headers.get_list("set-cookie")
 
 
+@pytest.mark.usefixtures("concurrent_session_factory")
 @pytest.mark.parametrize(
     ("path", "error"),
     [("/api/v1/auth/login", "invalid_credentials"), ("/api/v1/users/me/password", "invalid_current_password")],
@@ -407,7 +417,9 @@ async def test_bcrypt_queue_leaves_database_connections_for_other_routes(
 @pytest.mark.parametrize("state", ["disabled", "unverified"])
 async def test_login_rejects_unavailable_account(api_client, account_factory, state):
     account = await account_factory(active=state != "disabled", email_confirmed=state != "unverified")
-    response = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+    response = await api_client.post(
+        "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+    )
     assert response.status_code == 403
     assert not response.headers.get_list("set-cookie")
     assert (await api_client.get("/api/v1/users/me")).status_code == 401
@@ -491,6 +503,7 @@ async def test_refresh_rejects_old_token_after_rotation(api_client, account_fact
     assert (await refresh(other_session.cookies["refresh_token"])).status_code == 200
 
 
+@pytest.mark.usefixtures("concurrent_session_factory")
 async def test_concurrent_refresh_revokes_the_rotated_family(api_client, account_factory, login_account, monkeypatch):
     await login_account(await account_factory())
     original = TokenRepository.get_by_selector
@@ -637,7 +650,7 @@ async def test_password_reset_changes_credentials_and_revokes_old_session(
     assert (await api_client.post("/api/v1/auth/refresh")).status_code == 401
     api_client.cookies.clear()
     assert (
-        await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+        await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD})
     ).status_code == 401
     accepted = await api_client.post(
         "/api/v1/auth/login", json={"email": account.email, "password": body["new_password"]}
@@ -769,7 +782,7 @@ async def test_password_update_consumes_pending_challenges(
     old_reset_token = await request_reset(account)
     other_reset_token = await request_reset(other)
     pending_login = await api_client.post(
-        "/api/v1/auth/login", json={"email": account.email, "password": account.password}
+        "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
     )
     pending_refresh = await api_client.post("/api/v1/auth/refresh")
     pending_disable = await api_client.post("/api/v1/auth/mfa/disable")
@@ -777,7 +790,7 @@ async def test_password_update_consumes_pending_challenges(
 
     if operation == "change":
         updated = await api_client.post(
-            "/api/v1/users/me/password", json={"old_password": account.password, "new_password": new_password}
+            "/api/v1/users/me/password", json={"old_password": DEFAULT_TEST_PASSWORD, "new_password": new_password}
         )
     else:
         updated = await confirm_reset(await request_reset(account))
@@ -812,7 +825,7 @@ async def test_reset_rejection_preserves_old_credentials(api_client, account_fac
     response = await api_client.post("/api/v1/auth/reset-password/confirm", json=body)
     assert response.status_code == (422 if case == "mismatch" else 400)
     assert (
-        await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+        await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD})
     ).status_code == 200
     if case == "mismatch":
         error = response.json()
@@ -843,7 +856,7 @@ async def test_password_reset_token_cannot_confirm_email(api_client, account_fac
     token = email_token(account.email, "Reset your password")
     assert (await api_client.get("/api/v1/auth/confirm-email", params={"token": token})).status_code == 400
     assert (
-        await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+        await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD})
     ).status_code == 403
 
 
@@ -867,15 +880,16 @@ async def test_email_operations_reject_mfa_challenges(api_client, account_factor
 
 @pytest.mark.parametrize("subject", ["Verify your email address", "Reset your password"])
 async def test_mfa_verify_rejects_challenge_type_before_checking_code(
-    api_client, account_factory, email_token, subject
+    api_client, registration_payload, email_token, subject
 ):
-    account = await account_factory(email_confirmed=False)
+    assert (await api_client.post(REGISTER_URL, json=registration_payload)).status_code == 202
+    email = registration_payload["email"]
     if subject == "Reset your password":
-        requested = await api_client.post("/api/v1/auth/reset-password", json={"email": account.email})
+        requested = await api_client.post("/api/v1/auth/reset-password", json={"email": email})
         assert requested.status_code == 200
 
     response = await api_client.post(
-        "/api/v1/auth/mfa/verify", json={"challenge_token": email_token(account.email, subject), "code": "000000"}
+        "/api/v1/auth/mfa/verify", json={"challenge_token": email_token(email, subject), "code": "000000"}
     )
 
     assert response.status_code == 400
@@ -908,7 +922,9 @@ async def test_mfa_setup_requires_correct_code(api_client, account_factory, logi
     )
     assert replay.status_code == 400
     api_client.cookies.clear()
-    login = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+    login = await api_client.post(
+        "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+    )
     assert "challenge_token" in login.json()
     assert not login.headers.get_list("set-cookie")
 
@@ -918,7 +934,9 @@ async def test_mfa_login_completes_with_session(api_client, api_app, mfa_account
     secure = api_app.state.settings.app.env == Environment.PROD
     account, secret = mfa_account
     api_client.cookies.clear()
-    started = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+    started = await api_client.post(
+        "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+    )
     assert started.status_code == 200
     assert not started.headers.get_list("set-cookie")
     token = started.json()["challenge_token"]
@@ -935,10 +953,13 @@ async def test_mfa_login_completes_with_session(api_client, api_app, mfa_account
     assert (await api_client.get("/api/v1/users/me")).status_code == 200
 
 
+@pytest.mark.usefixtures("concurrent_session_factory")
 async def test_mfa_login_challenge_completes_only_once(api_client, mfa_account, totp_clock):
     account, secret = mfa_account
     api_client.cookies.clear()
-    started = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+    started = await api_client.post(
+        "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+    )
     assert started.status_code == 200
     body = {"challenge_token": started.json()["challenge_token"], "code": totp_clock.code(secret)}
 
@@ -958,6 +979,7 @@ async def test_mfa_login_challenge_completes_only_once(api_client, mfa_account, 
     assert replay.json()["error"] == "challenge_already_consumed"
 
 
+@pytest.mark.usefixtures("concurrent_session_factory")
 async def test_same_totp_step_only_completes_one_of_two_challenges(
     api_client, mfa_account, issue_challenge, totp_clock, monkeypatch
 ):
@@ -1023,7 +1045,9 @@ async def test_totp_step_can_be_retried_after_transaction_rollback(
 async def test_mfa_login_challenge_rejects_a_newly_blocked_account(api_client, mfa_account, account_state, totp_clock):
     account, secret = mfa_account
     api_client.cookies.clear()
-    started = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+    started = await api_client.post(
+        "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+    )
     assert started.status_code == 200
 
     await account_state(account, active=False)
@@ -1055,7 +1079,9 @@ async def test_mfa_refresh_requires_verification_before_issuing_session(api_clie
     pending = await api_client.post("/api/v1/auth/refresh")
     assert pending.status_code == 200
 
-    login = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+    login = await api_client.post(
+        "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+    )
     assert login.status_code == 200
     other_session = await api_client.post(
         "/api/v1/auth/mfa/verify",
@@ -1144,14 +1170,16 @@ async def test_mfa_disable_requires_code_and_allows_password_login(api_client, m
     assert bad.status_code == 400
     api_client.cookies.clear()
     still_protected = await api_client.post(
-        "/api/v1/auth/login", json={"email": account.email, "password": account.password}
+        "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
     )
     assert "challenge_token" in still_protected.json()
     good = await api_client.post(
         "/api/v1/auth/mfa/verify", json={"challenge_token": token, "code": totp_clock.code(secret)}
     )
     assert good.status_code == 200
-    logged_in = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": account.password})
+    logged_in = await api_client.post(
+        "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+    )
     assert logged_in.cookies.get("access_token")
     assert (await api_client.get("/api/v1/users/me")).status_code == 200
 

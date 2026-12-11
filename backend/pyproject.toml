@@ -27,7 +27,7 @@ dependencies = [
 pythonpath = ["."]
 asyncio_mode = "auto"
 markers = [
-    "postgres: integration tests requiring an explicit TEST_DATABASE_URL and PostgreSQL",
+    "postgres: integration tests requiring PostgreSQL and a migrated DB_NAME",
 ]
 
 [dependency-groups]
