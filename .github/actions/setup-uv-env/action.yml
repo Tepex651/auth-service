@@ -1,4 +1,5 @@
 name: Setup Python env (uv)
+description: Set up uv and restore the cache for backend dependencies.
 
 runs:
   using: "composite"

@@ -63,15 +63,17 @@ jobs:
       - name: Run HTTP E2E tests
         run: make e2e-tests
 
-      - name: Clean up test infrastructure
-        if: always()
-        env:
-          PRINT_STACK_LOGS: ${{ failure() }}
+      - name: Print test stack logs on failure
+        if: failure()
         run: |
           if [ -f .env ]; then
-            if [ "$PRINT_STACK_LOGS" = true ]; then
-              docker compose --env-file .env logs --no-color backend nginx || true
-            fi
+            docker compose --env-file .env logs --no-color backend nginx || true
+          fi
+
+      - name: Clean up test infrastructure
+        if: always()
+        run: |
+          if [ -f .env ]; then
             make down-volumes
           fi
 

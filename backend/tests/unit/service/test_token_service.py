@@ -82,15 +82,21 @@ def test_malformed_access_token_is_rejected_before_decoding(token_service: Token
 # TEST REFRESH TOKENS
 async def test_issue_refresh_token_and_resolve(token_service: TokenService, token_repository, mocker):
     user_id = uuid4()
-    token = Token(expires_at=datetime.now(UTC) + token_service.refresh_token_ttl, user_id=user_id)
-    token_repository.get_by_selector.return_value = token
     raw_token = await token_service.issue_refresh_token(user_id=user_id)
     assert raw_token.value is not None
     assert "." in raw_token.value
 
+    selector, _ = token_service.token_codec.split(raw_token.value)
+    token_repository.get_by_selector.return_value = Token(
+        selector=selector, expires_at=datetime.now(UTC) + token_service.refresh_token_ttl, user_id=user_id
+    )
     mocker.patch.object(token_service.token_codec.hasher, "verify", return_value=True)
-    token = await token_service.resolve_refresh_token(raw_token=raw_token.value)
+    with capture_logs() as logs:
+        token = await token_service.resolve_refresh_token(raw_token=raw_token.value)
+
     assert token.user_id == user_id
+    assert token_repository.get_by_selector.await_args_list == [mocker.call(selector), mocker.call(selector)]
+    assert logs == [{"event": "Token resolved successfully", "log_level": "info"}]
 
 
 async def test_resolve_refresh_token_and_verify_expired(token_service: TokenService, token_repository):
@@ -98,13 +104,16 @@ async def test_resolve_refresh_token_and_verify_expired(token_service: TokenServ
     token_repository.insert.return_value = True
     raw_token = await token_service.issue_refresh_token(user_id=user_id)
 
-    _, validator = token_service.token_codec.split(raw_token.value)
+    selector, validator = token_service.token_codec.split(raw_token.value)
     validator_hash = await token_service.token_codec.hash_validator(validator)
 
     token = Token(
+        selector=selector,
         expires_at=datetime.now(UTC) - token_service.refresh_token_ttl,
         validator_hash=validator_hash,
     )
     token_repository.get_by_selector.return_value = token
-    with pytest.raises(TokenExpired):
+    with capture_logs() as logs, pytest.raises(TokenExpired):
         await token_service.resolve_refresh_token(raw_token=raw_token.value)
+
+    assert logs == [{"event": "Token expired", "expires_at": token.expires_at, "log_level": "warning"}]

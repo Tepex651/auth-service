@@ -75,34 +75,32 @@ class TokenService:
         raw_token: str,
     ) -> Token:
         token, validator_ok = await self.token_codec.resolve(raw_token)
-        extra = {"selector": raw_token.split(".", 1)[0]}
 
         if not token:
-            self.logger.warning("Token not found", **extra)
+            self.logger.warning("Token not found")
             raise TokenNotFound()
 
         if not validator_ok:
-            self.logger.warning("Token validation missmatch", **extra)
+            self.logger.warning("Token validation missmatch")
             raise TokenValidatorMismatch()
 
         await self.token_repository.lock_for_user(token.user_id)
         # Rotation or revocation may have committed while this request waited.
-        current = await self.token_repository.get_by_selector(extra["selector"])
+        current = await self.token_repository.get_by_selector(token.selector)
         if current is None:
             raise TokenNotFound()
         return current
 
     def _check_refresh_token_active(self, token: Token) -> None:
-        extra = {"selector": token.selector}
         if token.revoked:
-            self.logger.warning("Token revoked", **extra)
+            self.logger.warning("Token revoked")
             raise TokenRevoked()
 
         if token.expires_at <= utcnow():
-            self.logger.warning("Token expired", **extra, expires_at=token.expires_at)
+            self.logger.warning("Token expired", expires_at=token.expires_at)
             raise TokenExpired()
 
-        logger.info("Token resolved successfully", **extra)
+        logger.info("Token resolved successfully")
 
     # ---------- ACCESS TOKEN ----------
 

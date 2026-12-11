@@ -1,3 +1,6 @@
+log_format auth_service '$remote_addr [$time_local] "$request_method $uri $server_protocol" '
+                        '$status $body_bytes_sent upstream_status=$upstream_status request_time=$request_time';
+
 map "$request_method:$uri" $auth_attempt_limit_key {
     default "";
     ~^POST:/api/v1/auth/(?<auth_attempt_route>login|mfa/verify|reset-password(?:/confirm)?)$ "$binary_remote_addr:$auth_attempt_route";
@@ -19,12 +22,14 @@ map $http_upgrade $connection_upgrade {
 server {
     listen 80;
     server_name auth.localhost;
+    access_log /var/log/nginx/access.log auth_service;
     return 308 https://auth.localhost$request_uri;
 }
 
 server {
     listen 443 ssl;
     server_name auth.localhost;
+    access_log /var/log/nginx/access.log auth_service;
 
     ssl_certificate /etc/nginx/local-tls/auth.localhost.crt;
     ssl_certificate_key /etc/nginx/local-tls/auth.localhost.key;
@@ -38,6 +43,13 @@ server {
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $connection_upgrade;
 
+    location ~ ^/api/v1/auth/confirm-email/?$ {
+        # Upstream errors can include the original request line with the token.
+        # The access log still records the response and upstream status.
+        error_log /dev/null;
+        proxy_pass http://${NGINX_BACKEND_UPSTREAM};
+    }
+
     location /api/ {
         limit_req zone=auth_attempts_per_ip burst=10 nodelay;
         limit_req zone=auth_refresh_per_ip burst=20 nodelay;
@@ -49,6 +61,7 @@ server {
     }
 
     location ~* ^/(confirm-email|reset-password/confirm)/?$ {
+        error_log /dev/null;
         proxy_hide_header Referrer-Policy;
         add_header Referrer-Policy "no-referrer" always;
         proxy_pass http://${NGINX_FRONTEND_UPSTREAM};
