@@ -71,7 +71,7 @@ coverage:
 	@cd backend && $(RUN_CMD) coverage html
 
 lint:
-	@cd backend && $(RUN_CMD) ruff check --fix .
+	@cd backend && $(RUN_CMD) ruff check .
 	@cd backend && $(RUN_CMD) ruff format --check .
 	@cd backend && $(RUN_CMD) ty check .
 
