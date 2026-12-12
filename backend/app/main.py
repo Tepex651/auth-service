@@ -15,6 +15,7 @@ from app.api.exceptions import (
     rate_limit_exception_handler,
     request_validation_exception_handler,
 )
+from app.api.health import router as health_router
 from app.api.session_cookies import SessionCookies
 from app.api.v1.routers.auth import create_auth_router
 from app.api.v1.routers.me import create_me_router
@@ -53,13 +54,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     ):
         app.state.hasher = hasher
         app.state.auth_rate_limiter = AuthRateLimiter(redis, settings.auth_rate_limit, settings.token.secret_key)
-        yield
+        app.state.ready = True
+        try:
+            yield
+        finally:
+            app.state.ready = False
 
 
 def create_app(settings: Settings) -> FastAPI:
     app = FastAPI(lifespan=lifespan)
+    app.state.ready = False
 
     _setup_core(app, settings)
+    app.include_router(health_router)
     secure = settings.app.env == Environment.PROD
     browser_security = BrowserSecurity(frozenset(settings.app.allowed_browser_origins), secure=secure)
     _setup_routers(app, SessionCookies(secure=secure), browser_security)

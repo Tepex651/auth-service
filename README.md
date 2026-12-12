@@ -48,6 +48,12 @@ The username comes from the part of the email before `@`. The command runs on th
 
 Use `make ps` to check service status, `make logs` to follow the logs, and `make down` to stop the stack. `make restart` restarts only running containers.
 
+The backend exposes two internal probes. `GET /health/live` returns `200` when FastAPI responds.
+`GET /health/ready` returns `200` after application startup and `503` outside the ready part of its
+lifespan. Readiness tracks startup and shutdown without querying PostgreSQL, Redis, or SMTP.
+Compose checks readiness at `127.0.0.1:8000` from inside the backend container. Nginx returns
+`404` for public requests to `/health` and its subpaths.
+
 ## Project layout
 
 | Directory | Contents |
