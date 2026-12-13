@@ -28,6 +28,7 @@ from app.db.session import init_db
 from app.exceptions.auth import PasswordResetDeliveryFailed
 from app.exceptions.base import DomainException
 from app.exceptions.rate_limit import RateLimitExceeded
+from app.metrics import register_metrics
 from app.middlewares.cors import APICORSMiddleware
 from app.middlewares.error_handling import ErrorHandlingMiddleware
 from app.middlewares.logging import RequestLoggingMiddleware
@@ -67,6 +68,7 @@ def create_app(settings: Settings) -> FastAPI:
 
     _setup_core(app, settings)
     app.include_router(health_router)
+    register_metrics(app, settings.app.metrics_token)
     secure = settings.app.env == Environment.PROD
     browser_security = BrowserSecurity(frozenset(settings.app.allowed_browser_origins), secure=secure)
     _setup_routers(app, SessionCookies(secure=secure), browser_security)

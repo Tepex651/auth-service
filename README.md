@@ -54,6 +54,17 @@ lifespan. Readiness tracks startup and shutdown without querying PostgreSQL, Red
 Compose checks readiness at `127.0.0.1:8000` from inside the backend container. Nginx returns
 `404` for public requests to `/health` and its subpaths.
 
+### Private Prometheus metrics
+
+Generate a random token with `openssl rand -hex 32` and set `METRICS_TOKEN` in the backend
+environment. For local Compose, put it in the root `.env`, run `docker compose build backend`, then
+run `make up`. An unset or blank token disables `GET /metrics`.
+
+From the Compose network, target `backend:8000` with `metrics_path: /metrics`. Give Prometheus the
+same token through `authorization.credentials_file`. It sends the token as `Authorization: Bearer …`.
+An absent or invalid token returns `401`. Nginx returns `404` for `/metrics` and its subpaths on both
+public listeners. The exporter exposes standard process metrics on Linux.
+
 ## Project layout
 
 | Directory | Contents |

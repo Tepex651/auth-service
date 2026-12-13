@@ -2,7 +2,7 @@ from datetime import timedelta
 from functools import lru_cache
 from urllib.parse import urlsplit
 
-from pydantic import Field, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from app.containers.enums import Environment, LogLevel
@@ -24,6 +24,7 @@ class AppSettings(SettingsBase):
     app_port: str
     public_base_url: str = "https://auth.localhost"
     browser_origins: list[str] | None = None
+    metrics_token: SecretStr | None = None
 
     encryption_current_key: str
     encryption_previous_key: str | None = None

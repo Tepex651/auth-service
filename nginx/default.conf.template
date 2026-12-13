@@ -24,7 +24,7 @@ server {
     server_name auth.localhost;
     access_log /var/log/nginx/access.log auth_service;
 
-    location ~ ^/health(?:/|$) {
+    location ~ ^/(?:health|metrics)(?:/|$) {
         return 404;
     }
 
@@ -50,7 +50,7 @@ server {
     proxy_set_header Upgrade $http_upgrade;
     proxy_set_header Connection $connection_upgrade;
 
-    location ~ ^/health(?:/|$) {
+    location ~ ^/(?:health|metrics)(?:/|$) {
         return 404;
     }
 
