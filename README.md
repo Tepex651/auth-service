@@ -60,6 +60,13 @@ Generate a random token with `openssl rand -hex 32` and set `METRICS_TOKEN` in t
 environment. For local Compose, put it in the root `.env`, run `docker compose build backend`, then
 run `make up`. An unset or blank token disables `GET /metrics`.
 
+Start local Prometheus with `docker compose --profile observability up -d prometheus` and open
+`http://127.0.0.1:9090`. The `auth-service` job scrapes every 15 seconds and uses the same
+`METRICS_TOKEN` from the root `.env` as a Compose secret. Run `up{job="auth-service"}` to check the
+scrape. After rotating the token, run `make up` and recreate Prometheus with
+`docker compose --profile observability up -d --force-recreate prometheus`. To stop the full stack
+with the profile enabled, run `docker compose --profile observability down`.
+
 From the Compose network, target `backend:8000` with `metrics_path: /metrics`. Give Prometheus the
 same token through `authorization.credentials_file`. It sends the token as `Authorization: Bearer …`.
 An absent or invalid token returns `401`. Nginx returns `404` for `/metrics` and its subpaths on both
