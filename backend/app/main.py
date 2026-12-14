@@ -28,7 +28,7 @@ from app.db.session import init_db
 from app.exceptions.auth import PasswordResetDeliveryFailed
 from app.exceptions.base import DomainException
 from app.exceptions.rate_limit import RateLimitExceeded
-from app.metrics import register_metrics
+from app.metrics import register_metrics, wrap_http_metrics
 from app.middlewares.cors import APICORSMiddleware
 from app.middlewares.error_handling import ErrorHandlingMiddleware
 from app.middlewares.logging import RequestLoggingMiddleware
@@ -68,7 +68,7 @@ def create_app(settings: Settings) -> FastAPI:
 
     _setup_core(app, settings)
     app.include_router(health_router)
-    register_metrics(app, settings.app.metrics_token)
+    app.state.http_metrics = register_metrics(app, settings.app.metrics_token)
     secure = settings.app.env == Environment.PROD
     browser_security = BrowserSecurity(frozenset(settings.app.allowed_browser_origins), secure=secure)
     _setup_routers(app, SessionCookies(secure=secure), browser_security)
@@ -124,12 +124,11 @@ def _setup_middlewares(app: FastAPI, settings: Settings) -> None:
 
 settings = get_settings()
 app = create_app(settings)
+asgi_app = wrap_http_metrics(app)
 
 if __name__ == "__main__":
-    import uvicorn
-
     uvicorn.run(
-        "app.main:app",
+        "app.main:asgi_app",
         host=settings.app.app_host,
         port=int(settings.app.app_port),
         reload=True,
