@@ -85,6 +85,9 @@
         <dt>Email</dt>
         <dd>{{ profile.email }}</dd>
       </dl>
+      <nav v-if="profile.is_admin" class="profile-navigation" aria-label="Administration">
+        <RouterLink :to="{ name: 'identity-providers' }">Identity providers</RouterLink>
+      </nav>
       <form
         class="auth-form password-form"
         aria-labelledby="change-password-title"
@@ -137,6 +140,10 @@
 </template>
 
 <style scoped>
+.profile-navigation {
+  margin-top: 1rem;
+}
+
 .password-form {
   margin-block: 1rem;
   color: #262626;

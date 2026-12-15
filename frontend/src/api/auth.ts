@@ -8,6 +8,7 @@ export interface UserProfile {
     email: string
     created_at: string
     last_login_at: string | null
+    is_admin: boolean
 }
 
 interface MessageResponse {
@@ -48,7 +49,7 @@ export class ApiError extends Error {
     }
 }
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
     const response = await fetch(path, { ...options, credentials: 'include' })
     const data: unknown = await response.json().catch(() => null)
 
@@ -67,12 +68,18 @@ function getCsrfToken() {
     return csrfRequest
 }
 
-async function post<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function mutate<T>(
+    path: string,
+    method: 'POST' | 'DELETE',
+    options: RequestInit = {},
+): Promise<T> {
     function send(token: string) {
+        const headers = new Headers(options.headers)
+        headers.set('X-CSRF-Token', token)
         return request<T>(path, {
             ...options,
-            method: 'POST',
-            headers: { ...options.headers, 'X-CSRF-Token': token },
+            method,
+            headers,
         })
     }
 
@@ -85,6 +92,10 @@ async function post<T>(path: string, options: RequestInit = {}): Promise<T> {
         if (csrfRequest === submitted) csrfRequest = undefined
         return send(await getCsrfToken())
     }
+}
+
+function post<T>(path: string, options: RequestInit = {}): Promise<T> {
+    return mutate<T>(path, 'POST', options)
 }
 
 function postJson<T>(path: string, data: Record<string, string>): Promise<T> {

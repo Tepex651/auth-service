@@ -7,7 +7,7 @@ from app.api.dependencies.service import get_auth_service
 from app.api.session_cookies import SessionCookies
 from app.api.v1.schemas.requests.user import ChangeUserPasswordRequest
 from app.api.v1.schemas.responses.token import AuthenticationSuccessResponse
-from app.api.v1.schemas.responses.user import UserResponse
+from app.api.v1.schemas.responses.user import MeResponse
 from app.db.models.user import User
 from app.service.auth_service import AuthService
 
@@ -15,7 +15,7 @@ from app.service.auth_service import AuthService
 def create_me_router(session_cookies: SessionCookies) -> APIRouter:
     router = APIRouter(prefix="/v1/users/me", tags=["user"])
 
-    @router.get("", response_model=UserResponse)
+    @router.get("", response_model=MeResponse)
     async def get_me(
         user: Annotated[User, Depends(get_current_user)],
     ) -> User:

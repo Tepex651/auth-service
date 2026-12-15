@@ -26,3 +26,9 @@ class ChallengeType(StrEnum):
 
 class MFAMethods(StrEnum):
     TOTP = "TOTP"
+
+
+class ProviderProtocol(StrEnum):
+    LDAP = "ldap"
+    OIDC = "oidc"
+    SAML = "saml"

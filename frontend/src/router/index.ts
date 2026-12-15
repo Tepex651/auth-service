@@ -11,6 +11,7 @@ import ResetPasswordView from '@/views/auth/ResetPasswordView.vue'
 declare module 'vue-router' {
     interface RouteMeta {
         requiresAuth?: boolean
+        requiresAdmin?: boolean
         profile?: UserProfile
         refreshChallenge?: string
         sessionError?: string
@@ -21,9 +22,17 @@ const routes: RouteRecordRaw[] = [
     { path: '/login', name: 'login', component: LoginView },
     {
         path: '/me',
+        name: 'me',
         component: MeView,
         meta: { requiresAuth: true },
         props: route => ({ profile: route.meta.profile, sessionError: route.meta.sessionError }),
+    },
+    {
+        path: '/admin/identity-providers',
+        name: 'identity-providers',
+        component: () => import('@/views/admin/IdentityProvidersView.vue'),
+        meta: { requiresAuth: true, requiresAdmin: true },
+        props: route => ({ sessionError: route.meta.sessionError }),
     },
     { path: '/register', component: RegisterView },
     { path: '/confirm-email', component: ConfirmEmailView },
@@ -75,6 +84,7 @@ router.beforeEach(async to => {
             return signIn
         }
         to.meta.profile = session.profile
+        if (to.meta.requiresAdmin && !session.profile?.is_admin) return { name: 'me', replace: true }
     } catch (cause) {
         if (signal.aborted) return false
         const error = cause as Partial<ApiError>
@@ -82,7 +92,7 @@ router.beforeEach(async to => {
             || (error.status === 403 && (!error.code || error.code === 'forbidden'))) {
             return signIn
         }
-        to.meta.sessionError = error.message
+        to.meta.sessionError = error.message ?? 'Unable to check your session.'
     } finally {
         if (sessionCheck === controller) sessionCheck = undefined
     }

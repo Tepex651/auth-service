@@ -15,6 +15,10 @@ class UserResponse(BaseResponseSchema):
     last_login_at: datetime | None
 
 
+class MeResponse(UserResponse):
+    is_admin: bool
+
+
 class UserListResponse(BaseResponseSchema):
     data: list[UserResponse]
     count: int

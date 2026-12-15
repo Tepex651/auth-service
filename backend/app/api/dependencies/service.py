@@ -10,6 +10,7 @@ from app.containers.enums import ChallengeType
 from app.db.session import get_db_session
 from app.notification.email_notification import EmailNotification
 from app.repository.challenge import ChallengeRepository
+from app.repository.identity_provider import IdentityProviderRepository
 from app.repository.mfa.user_mfa import UserMFARepository
 from app.repository.permission import PermissionRepository
 from app.repository.role import RoleRepository
@@ -20,6 +21,7 @@ from app.security.hasher import AsyncSecureHasher
 from app.security.password.encryption import Encryption
 from app.service.auth_service import AuthService
 from app.service.challenge_service import ChallengeService
+from app.service.identity_service import IdentityService
 from app.service.mfa.methods import TotpMethod
 from app.service.mfa.service import MFAService
 from app.service.permission_service import PermissionService
@@ -71,6 +73,16 @@ def get_user_service(
         user_repository=UserRepository(db_session),
         role_repository=RoleRepository(db_session),
         hasher=hasher,
+    )
+
+
+def get_identity_service(settings: SettingsDep, db_session: DBSessionDep) -> IdentityService:
+    return IdentityService(
+        provider_repository=IdentityProviderRepository(db_session),
+        encryption=Encryption(
+            current_key=settings.app.encryption_current_key,
+            previous_key=settings.app.encryption_previous_key,
+        ),
     )
 
 

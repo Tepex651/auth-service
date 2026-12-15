@@ -1,0 +1,64 @@
+import { mutate, request } from './auth'
+
+const PROVIDERS = '/api/v1/identity-providers'
+
+export enum ProviderProtocol {
+    LDAP = 'ldap',
+    OIDC = 'oidc',
+    SAML = 'saml',
+}
+
+interface LDAPConfig {
+    host: string
+    port: number
+    base_dn: string
+    bind_dn: string
+    login_attribute: 'mail' | 'uid'
+    timeout: number
+}
+
+interface OIDCConfig {
+    issuer: string
+    client_id: string
+}
+
+interface SAMLConfig {
+    entity_id: string
+    sso_url: string
+    signing_certificate: string
+}
+
+interface ProviderMetadata {
+    id: string
+    name: string
+    enabled: boolean
+}
+
+type LDAPProvider = ProviderMetadata & { protocol: ProviderProtocol.LDAP; config: LDAPConfig }
+type OIDCProvider = ProviderMetadata & { protocol: ProviderProtocol.OIDC; config: OIDCConfig }
+type SAMLProvider = ProviderMetadata & { protocol: ProviderProtocol.SAML; config: SAMLConfig }
+
+export type IdentityProvider = LDAPProvider | OIDCProvider | SAMLProvider
+export type CreateIdentityProvider =
+    | ((LDAPProvider | OIDCProvider) & { secret: string })
+    | (SAMLProvider & { secret?: string })
+
+export function listIdentityProviders(offset: number, limit: number, signal?: AbortSignal) {
+    const query = new URLSearchParams({ offset: String(offset), limit: String(limit) })
+    return request<{ data: IdentityProvider[]; count: number }>(`${PROVIDERS}?${query}`, { signal })
+}
+
+export function getIdentityProvider(id: string, signal?: AbortSignal) {
+    return request<IdentityProvider>(`${PROVIDERS}/${encodeURIComponent(id)}`, { signal })
+}
+
+export function createIdentityProvider(provider: CreateIdentityProvider) {
+    return mutate<IdentityProvider>(PROVIDERS, 'POST', {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(provider),
+    })
+}
+
+export function deleteIdentityProvider(id: string) {
+    return mutate<null>(`${PROVIDERS}/${encodeURIComponent(id)}`, 'DELETE')
+}

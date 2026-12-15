@@ -12,8 +12,9 @@ from app.containers.enums import Environment
 pytestmark = [pytest.mark.postgres, pytest.mark.asyncio(loop_scope="session")]
 
 
-async def test_profile_uses_cookie_identity_and_filters_secrets(api_client, account_factory, login_account):
-    account = await account_factory()
+@pytest.mark.parametrize("role", ["user", "admin"])
+async def test_profile_uses_cookie_identity_and_filters_secrets(api_client, account_factory, login_account, role):
+    account = await account_factory(role=role)
     other = await account_factory()
     await login_account(account)
 
@@ -25,7 +26,8 @@ async def test_profile_uses_cookie_identity_and_filters_secrets(api_client, acco
     assert response.json()["username"] == account.username
     assert response.json()["created_at"]
     assert response.json()["last_login_at"]
-    assert set(response.json()) == {"id", "email", "username", "created_at", "last_login_at"}
+    assert response.json()["is_admin"] is (role == "admin")
+    assert set(response.json()) == {"id", "email", "username", "created_at", "last_login_at", "is_admin"}
 
 
 @pytest.mark.parametrize(("method", "path"), [("GET", "/api/v1/users/me"), ("POST", "/api/v1/users/me/password")])
