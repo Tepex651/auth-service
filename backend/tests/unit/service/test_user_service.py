@@ -466,6 +466,7 @@ async def test_change_password_success(
         email="test@test.com",
         username="test",
         active=True,
+        hashed_password="old-hash",
     )
     hasher.verify.return_value = True
 
@@ -489,6 +490,7 @@ async def test_change_password_raises_if_invalid_current_password(
         email="test@test.com",
         username="test",
         active=True,
+        hashed_password="old-hash",
     )
     hasher.verify.return_value = False
 

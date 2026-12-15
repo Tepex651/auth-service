@@ -18,6 +18,7 @@ from app.logger import logger
 from app.repository.role import RoleRepository
 from app.repository.user import UserRepository
 from app.security.hasher import AsyncSecureHasher
+from app.security.password_policy import BCRYPT_MAX_PASSWORD_BYTES
 
 
 class UserService:
@@ -34,14 +35,18 @@ class UserService:
 
     async def authenticate(self, email: EmailStr, password: SecretStr) -> User:
         self.logger.info("Start authen")
+        secret = password.get_secret_value()
+        if len(secret.encode()) > BCRYPT_MAX_PASSWORD_BYTES:
+            raise InvalidCredentials("Wrong pass")
         user = await self.user_repository.get_by_email(email)
 
-        hash_to_verify = user.hashed_password if user else self.hasher.dummy_hash
-        if not await self.hasher.verify(password.get_secret_value(), hash_to_verify):
+        local_hash = user.hashed_password if user else None
+        hash_to_verify = local_hash if local_hash is not None else self.hasher.dummy_hash
+        if not await self.hasher.verify(secret, hash_to_verify):
             self.logger.info("Wrong pass")
             raise InvalidCredentials("Wrong pass")
 
-        if not user:
+        if not user or local_hash is None:
             raise InvalidCredentials()
 
         if not user.active:
@@ -141,7 +146,9 @@ class UserService:
     async def change_password(self, user_id: UUID, old_password: SecretStr, new_password: SecretStr) -> User:
         user = await self.get_user(user_id=user_id)
 
-        if not await self.hasher.verify(old_password.get_secret_value(), user.hashed_password):
+        if user.hashed_password is None or not await self.hasher.verify(
+            old_password.get_secret_value(), user.hashed_password
+        ):
             logger.warning("Wrong password", user_id=user_id)
             raise InvalidCurrentPassword()
 

@@ -175,6 +175,8 @@ class AuthService:
         if not (user := await self.user_service.find_user_by_email(email=email)):
             self.logger.warning("User not found for password reset", email=email)
             return
+        if user.hashed_password is None:
+            return
 
         challenge_token = await self.challenge_service.start_challenge(
             challenge_type=ChallengeType.PASSWORD_RESET,
@@ -193,6 +195,9 @@ class AuthService:
         )
         await self.rate_limiter.check_reset_challenge(challenge.id, challenge.expires_at)
 
+        user = await self.user_service.get_user(challenge.user_id)
+        if user.hashed_password is None:
+            raise InvalidChallengeToken()
         await self.user_service.set_password(user_id=challenge.user_id, new_password=new_password)
         await self.challenge_service.finish_challenge(challenge_selector=challenge.selector)
         await self.challenge_service.consume_all_for_user(user_id=challenge.user_id)
