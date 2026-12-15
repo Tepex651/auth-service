@@ -1,15 +1,19 @@
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import SecretStr, ValidationError
 
+from app.constants import USER_EMAIL_MAX_LENGTH, USERNAME_MAX_LENGTH
 from app.containers.enums import ProviderProtocol
 from app.containers.identity import ProviderLoginSource, VerifiedLocal, VerifiedPrincipal
 from app.containers.provider_config import LDAPConfig, OIDCConfig, ProviderUpdate, SAMLConfig
+from app.containers.user import CreateUserData
 from app.db.models.identity_provider import IdentityProvider
 from app.db.models.user import User
 from app.exceptions.identity import (
     ExternalIdentityEmailConflict,
+    ExternalIdentityEmailRequired,
     IdentityProviderAlreadyExists,
     IdentityProviderInUse,
     IdentityProviderNotFound,
@@ -160,8 +164,16 @@ class IdentityService:
         if user := await self.external_identity_repository.get_user(provider_id, subject_id):
             return user
 
+        email = principal.email
+        if email is None or len(email) > USER_EMAIL_MAX_LENGTH:
+            raise ExternalIdentityEmailRequired()
+        user_data = CreateUserData(
+            username=(principal.username or email.split("@", 1)[0])[:USERNAME_MAX_LENGTH],
+            email=email,
+            email_confirmed_at=datetime.now(UTC),
+        )
         try:
-            user = await self.user_service.create_user(principal)
+            user = await self.user_service.create_user(user_data)
         except UserAlreadyExists as error:
             raise ExternalIdentityEmailConflict() from error
         self.external_identity_repository.add(provider_id, subject_id, user)

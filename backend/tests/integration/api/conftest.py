@@ -25,7 +25,7 @@ from app.api.v1.schemas.requests.user import CreateUserRequest
 from app.clients.smtp_client import SMTPClient
 from app.constants import Roles
 from app.containers.enums import Environment, LogLevel
-from app.containers.user import LocalUserRegistration
+from app.containers.user import CreateUserData
 from app.db import session as db
 from app.db.models.challenge import Challenge
 from app.db.models.permission import Permission
@@ -250,7 +250,7 @@ def account_factory(api_app, user_payload_factory, session_factory, created_acco
         async with session_factory.begin() as session:
             user_service = get_user_service(session, api_app.state.hasher)
             user = await user_service.create_user(
-                LocalUserRegistration(payload.username, payload.email, payload.password, role=Roles(role))
+                CreateUserData(payload.username, payload.email, payload.password, role=Roles(role))
             )
             created_account_ids.add(user.id)
             if email_confirmed:

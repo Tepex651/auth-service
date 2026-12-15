@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.api.dependencies.service import get_user_service
 from app.api.v1.schemas.requests.user import CreateUserRequest
 from app.constants import Roles
-from app.containers.user import LocalUserRegistration
+from app.containers.user import CreateUserData
 from app.exceptions.user import RoleNotFound, UserAlreadyExists, UserNotFound
 from app.security.hasher import AsyncSecureHasher
 from app.settings import AppSettings, DB_Settings
@@ -26,7 +26,7 @@ async def create_admin_account(db: DB_Settings, account: CreateUserRequest, bcry
         ):
             user_service = get_user_service(db_session=session, hasher=hasher)
             user = await user_service.create_user(
-                LocalUserRegistration(account.username, account.email, account.password, role=Roles.ADMIN)
+                CreateUserData(account.username, account.email, account.password, role=Roles.ADMIN)
             )
             await user_service.confirm_email(user.id, email_confirmed=True)
     finally:

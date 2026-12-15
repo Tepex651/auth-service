@@ -7,7 +7,7 @@ from pydantic import EmailStr, SecretStr
 from app.containers.auth import AuthResult, AuthTokens
 from app.containers.enums import ChallengeType
 from app.containers.mfa import MFAEnableRequired, MFAVerificationRequired
-from app.containers.user import LocalUserRegistration
+from app.containers.user import CreateUserData
 from app.db.models.challenge import Challenge
 from app.db.models.user import User
 from app.exceptions.auth import AccountDisabled, PasswordResetDeliveryFailed
@@ -103,7 +103,7 @@ class AuthService:
         return tokens
 
     async def register(self, username: str, password: SecretStr, email: EmailStr) -> User:
-        user = await self.user_service.create_user(LocalUserRegistration(username, email, password))
+        user = await self.user_service.create_user(CreateUserData(username, email, password))
         token = await self.challenge_service.start_challenge(
             challenge_type=ChallengeType.EMAIL_VERIFICATION,
             user_id=user.id,
