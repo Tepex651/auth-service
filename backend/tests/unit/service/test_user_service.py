@@ -2,6 +2,7 @@ from uuid import uuid4
 from pydantic import SecretStr
 import pytest
 from app.constants import Roles
+from app.containers.user import LocalUserRegistration
 from app.db.models.role import Role
 from app.db.models.user import User
 from app.exceptions.auth import AccountDisabled, InvalidCredentials
@@ -155,10 +156,7 @@ async def test_create_user_success(
     user_repository.insert.return_value = new_user
     hasher.hash.side_effect = lambda pwd: f"hashed_{pwd}"
     created_user = await user_service.create_user(
-        username=username,
-        password=SecretStr(password),
-        email=email,
-        **role_kwargs,
+        LocalUserRegistration(username, email, SecretStr(password), **role_kwargs)
     )
 
     role_repository.get_by_name.assert_awaited_once_with(role_name)
@@ -168,6 +166,7 @@ async def test_create_user_success(
         hashed_password=f"hashed_{password}",
         email=email,
         role_id=role.id,
+        email_confirmed_at=None,
     )
     assert created_user is new_user
 
@@ -181,11 +180,7 @@ async def test_create_user_raises_if_role_not_exists(
     role_repository.get_by_name.return_value = None
 
     with pytest.raises(RoleNotFound):
-        await user_service.create_user(
-            username="newuser",
-            password=SecretStr("newpassword"),
-            email="test@test.com",
-        )
+        await user_service.create_user(LocalUserRegistration("newuser", "test@test.com", SecretStr("newpassword")))
 
 
 async def test_create_user_raises_if_email_already_exists(
@@ -202,11 +197,7 @@ async def test_create_user_raises_if_email_already_exists(
     user_repository.insert.return_value = None
 
     with pytest.raises(UserAlreadyExists):
-        await user_service.create_user(
-            username="newuser",
-            password=SecretStr("newpassword"),
-            email="test@test.com",
-        )
+        await user_service.create_user(LocalUserRegistration("newuser", "test@test.com", SecretStr("newpassword")))
 
 
 ################################# TEST GET USER #################################

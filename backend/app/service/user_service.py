@@ -5,9 +5,12 @@ from uuid import UUID
 import structlog
 from pydantic import EmailStr, SecretStr
 
-from app.constants import Roles
+from app.constants import USER_EMAIL_MAX_LENGTH, USERNAME_MAX_LENGTH, Roles
+from app.containers.identity import ExternalPrincipal
+from app.containers.user import LocalUserRegistration
 from app.db.models.user import User
 from app.exceptions.auth import AccountDisabled, InvalidCredentials
+from app.exceptions.identity import ExternalIdentityEmailRequired
 from app.exceptions.user import (
     InvalidCurrentPassword,
     RoleNotFound,
@@ -59,20 +62,34 @@ class UserService:
 
         return user
 
-    async def create_user(
-        self, username: str, password: SecretStr, email: EmailStr, *, role: Roles = Roles.USER
-    ) -> User:
+    async def create_user(self, account: LocalUserRegistration | ExternalPrincipal) -> User:
+        if isinstance(account, LocalUserRegistration):
+            username = account.username
+            email = account.email
+            role = account.role
+            password = account.password
+            email_confirmed_at = None
+        else:
+            email = account.email
+            if email is None or len(email) > USER_EMAIL_MAX_LENGTH:
+                raise ExternalIdentityEmailRequired()
+            username = (account.username or email.split("@", 1)[0])[:USERNAME_MAX_LENGTH]
+            role = Roles.USER
+            password = None
+            email_confirmed_at = datetime.now(UTC)
+
         if not (user_role := await self.role_repository.get_by_name(role.value)):
             self.logger.warning("Role not found", username=username, role_name=role.value)
             raise RoleNotFound()
 
-        hashed_password = await self.hasher.hash(password.get_secret_value())
+        hashed_password = await self.hasher.hash(password.get_secret_value()) if password is not None else None
 
         user = await self.user_repository.insert(
             username=username,
             hashed_password=hashed_password,
             email=email,
             role_id=user_role.id,
+            email_confirmed_at=email_confirmed_at,
         )
         if user is None:
             self.logger.warning("Email already registered", username=username, role_name=user_role.name)

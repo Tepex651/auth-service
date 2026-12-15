@@ -24,10 +24,23 @@ class UserRepository(BaseRepository[User]):
         return result.scalar_one_or_none()
 
     async def insert(
-        self, username: str, hashed_password: str, email: str, role_id: int, active: bool = True
+        self,
+        username: str,
+        hashed_password: str | None,
+        email: str,
+        role_id: int,
+        active: bool = True,
+        *,
+        email_confirmed_at: datetime | None = None,
     ) -> User | None:
         stmt = insert(User).values(
-            username=username, hashed_password=hashed_password, email=email, role_id=role_id, active=active
+            username=username,
+            hashed_password=hashed_password,
+            email=email,
+            role_id=role_id,
+            active=active,
+            email_confirmed=email_confirmed_at is not None,
+            email_confirmed_at=email_confirmed_at,
         )
         stmt = stmt.on_conflict_do_nothing(index_elements=["email"])
         stmt = stmt.returning(User)
