@@ -1,18 +1,30 @@
 from collections.abc import Sequence
 
-from pydantic import SecretStr
+from pydantic import SecretStr, ValidationError
 
 from app.containers.enums import ProviderProtocol
-from app.containers.provider_config import LDAPConfig, OIDCConfig, SAMLConfig
+from app.containers.provider_config import LDAPConfig, OIDCConfig, ProviderUpdate, SAMLConfig
 from app.db.models.identity_provider import IdentityProvider
 from app.exceptions.identity import (
     IdentityProviderAlreadyExists,
     IdentityProviderInUse,
     IdentityProviderNotFound,
     IdentityProviderSecretRequired,
+    InvalidIdentityProviderConfiguration,
 )
 from app.repository.identity_provider import IdentityProviderRepository
 from app.security.password.encryption import Encryption
+
+_CONFIG_MODELS = {
+    ProviderProtocol.LDAP: LDAPConfig,
+    ProviderProtocol.OIDC: OIDCConfig,
+    ProviderProtocol.SAML: SAMLConfig,
+}
+_IDENTITY_FIELDS = {
+    ProviderProtocol.LDAP: ("host", "port", "base_dn"),
+    ProviderProtocol.OIDC: ("issuer",),
+    ProviderProtocol.SAML: ("entity_id",),
+}
 
 
 class IdentityService:
@@ -53,6 +65,39 @@ class IdentityService:
         provider = await self.provider_repository.get_by_id(provider_id)
         if provider is None:
             raise IdentityProviderNotFound()
+        return provider
+
+    async def update_provider(self, provider_id: str, changes: ProviderUpdate) -> IdentityProvider:
+        provider = await self.provider_repository.get_by_id(provider_id, for_update=True)
+        if provider is None:
+            raise IdentityProviderNotFound()
+
+        config = provider.config
+        if "config" in changes:
+            config_model = _CONFIG_MODELS[provider.protocol]
+            try:
+                updated = config_model.model_validate({**config, **changes["config"]})
+            except ValidationError as error:
+                raise InvalidIdentityProviderConfiguration(error.errors(include_input=False)[0]["msg"]) from None
+            config = updated.model_dump(mode="json", exclude_none=True)
+            source_changed = any(
+                config.get(field) != provider.config.get(field, config_model.model_fields[field].default)
+                for field in _IDENTITY_FIELDS[provider.protocol]
+            )
+            if source_changed and await self.provider_repository.has_external_identities(provider_id):
+                raise IdentityProviderInUse("Create a new provider to change the identity source of linked accounts.")
+
+        encrypted_secret = provider.encrypted_secret
+        if "secret" in changes:
+            secret = changes["secret"]
+            if secret is None and provider.protocol is not ProviderProtocol.SAML:
+                raise IdentityProviderSecretRequired()
+            encrypted_secret = self.encryption.encrypt(secret.get_secret_value()) if secret is not None else None
+
+        provider.name = changes.get("name", provider.name)
+        provider.enabled = changes.get("enabled", provider.enabled)
+        provider.config = config
+        provider.encrypted_secret = encrypted_secret
         return provider
 
     async def delete_provider(self, provider_id: str) -> None:

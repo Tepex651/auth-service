@@ -20,7 +20,7 @@ class IdentityProviderRepository(BaseRepository[IdentityProvider]):
                 protocol=config.protocol,
                 name=name,
                 enabled=enabled,
-                config=config.model_dump(mode="json"),
+                config=config.model_dump(mode="json", exclude_none=True),
                 encrypted_secret=encrypted_secret,
             )
             .on_conflict_do_nothing(index_elements=[IdentityProvider.id])

@@ -8,11 +8,14 @@
         deleteIdentityProvider,
         getIdentityProvider,
         listIdentityProviders,
+        ProviderProtocol,
+        updateIdentityProvider,
         type CreateIdentityProvider,
         type IdentityProvider,
     } from '@/api/identityProviders'
     import AuthLayout from '@/components/AuthLayout.vue'
     import IdentityProviderForm from '@/components/IdentityProviderForm.vue'
+    import LDAPCACertificateInput from '@/components/LDAPCACertificateInput.vue'
 
     const props = defineProps<{ sessionError?: string }>()
     const route = useRoute()
@@ -37,6 +40,7 @@
     const panelError = ref('')
     const saving = ref(false)
     const confirmDelete = ref(false)
+    const caFile = ref<File | null>(null)
 
     let listRequest: AbortController | undefined
     let detailRequest: AbortController | undefined
@@ -98,6 +102,7 @@
         }
         detailRequest?.abort()
         panelError.value = ''
+        caFile.value = null
         confirmDelete.value = false
         detailLoading.value = false
         panel.value = mode
@@ -140,11 +145,14 @@
         })
     }
 
-    async function createProvider(payload: CreateIdentityProvider) {
+    async function createProvider(payload: CreateIdentityProvider, certificate?: File) {
         if (saving.value) return
         saving.value = true
         panelError.value = ''
         try {
+            if (payload.protocol === ProviderProtocol.LDAP && certificate) {
+                payload.config.ca_certificate_pem = await certificate.text()
+            }
             const provider = await withSession(() => createIdentityProvider(payload))
             if (!mounted) return
             selectedId.value = provider.id
@@ -152,6 +160,28 @@
             notice.value = `${provider.name} was created.`
             showPanel('details')
             void loadProviders()
+        } catch (error) {
+            if (mounted) panelError.value = (error as Error).message
+        } finally {
+            saving.value = false
+        }
+    }
+
+    async function saveCACertificate(certificate: File | null) {
+        const provider = selected.value
+        if (provider?.protocol !== ProviderProtocol.LDAP || saving.value) return
+        saving.value = true
+        panelError.value = ''
+        notice.value = ''
+        try {
+            const pem = certificate === null ? null : await certificate.text()
+            const updated = await withSession(() => updateIdentityProvider(provider.id, {
+                config: { ca_certificate_pem: pem },
+            }))
+            if (!mounted) return
+            selected.value = updated
+            caFile.value = null
+            notice.value = certificate ? 'CA certificate saved.' : 'This provider now uses the system trust store.'
         } catch (error) {
             if (mounted) panelError.value = (error as Error).message
         } finally {
@@ -308,10 +338,33 @@
                 <dt>Status</dt>
                 <dd>{{ selected.enabled ? 'Enabled' : 'Disabled' }}</dd>
                 <template v-for="(value, field) in selected.config" :key="field">
-                  <dt>{{ configLabels[field] ?? field }}</dt>
-                  <dd>{{ value }}</dd>
+                  <template v-if="field !== 'ca_certificate_pem'">
+                    <dt>{{ configLabels[field] ?? field }}</dt>
+                    <dd>{{ value }}</dd>
+                  </template>
+                </template>
+                <template v-if="selected.protocol === ProviderProtocol.LDAP">
+                  <dt>LDAP trust</dt>
+                  <dd>{{ selected.config.ca_certificate_pem ? 'Uploaded CA certificate' : 'System trust store' }}</dd>
                 </template>
               </dl>
+              <form
+                v-if="selected.protocol === ProviderProtocol.LDAP"
+                class="ca-form"
+                @submit.prevent="caFile && saveCACertificate(caFile)"
+              >
+                <LDAPCACertificateInput v-model="caFile" :disabled="saving" />
+                <div class="panel-actions">
+                  <button class="provider-button" type="submit" :disabled="saving || !caFile">Save CA certificate</button>
+                  <button
+                    v-if="selected.config.ca_certificate_pem"
+                    class="provider-button"
+                    type="button"
+                    :disabled="saving"
+                    @click="saveCACertificate(null)"
+                  >Use system trust store</button>
+                </div>
+              </form>
               <div v-if="confirmDelete" class="delete-confirmation" role="group" aria-label="Confirm deletion">
                 <p>Delete <strong>{{ selected.name }}</strong>?</p>
                 <div class="panel-actions">
@@ -500,6 +553,11 @@
   margin: 0 0 0.55rem;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+
+.ca-form {
+  display: grid;
+  gap: 0.5rem;
 }
 
 .provider-button,

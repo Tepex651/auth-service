@@ -1,8 +1,13 @@
+from datetime import UTC, datetime, timedelta
 from secrets import token_urlsafe
 from uuid import uuid4
 
 import pytest
 import pytest_asyncio
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.serialization import Encoding
 
 from app.containers.enums import ProviderProtocol
 from app.db.models.external_identity import ExternalIdentity
@@ -19,6 +24,24 @@ SAML_CONFIG = {
     "sso_url": "https://id.example.com/sso",
     "signing_certificate": "public-certificate",
 }
+
+
+def certificate_pem(*, ca=True):
+    key = ec.generate_private_key(ec.SECP256R1())
+    subject = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "Test issuer")])
+    now = datetime.now(UTC)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=1))
+        .not_valid_after(now + timedelta(days=1))
+        .add_extension(x509.BasicConstraints(ca=ca, path_length=None), critical=True)
+        .sign(key, hashes.SHA256())
+    )
+    return certificate.public_bytes(Encoding.PEM).decode("ascii")
 
 
 @pytest_asyncio.fixture(loop_scope="session")
@@ -104,6 +127,62 @@ async def test_admin_cannot_delete_provider_with_external_identity(admin, api_cl
         assert link.user_id == admin.id
 
 
+async def test_admin_updates_ldap_provider_and_can_reset_custom_ca(admin, api_client, session_factory, test_settings):
+    provider_id = f"it-ldap-{uuid4().hex}"
+    path = f"{PROVIDERS}/{provider_id}"
+    ca = certificate_pem()
+    created = await api_client.post(
+        PROVIDERS,
+        json={
+            "id": provider_id,
+            "name": "Directory",
+            "protocol": "ldap",
+            "config": LDAP_CONFIG | {"ca_certificate_pem": ca},
+            "secret": token_urlsafe(),
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["config"]["ca_certificate_pem"] == ca
+    subject_id = str(uuid4())
+    async with session_factory.begin() as session:
+        session.add(ExternalIdentity(provider_id=provider_id, subject_id=subject_id, user_id=admin.id))
+
+    rotated_ca = certificate_pem()
+    rotated_secret = token_urlsafe()
+    updated = await api_client.patch(
+        path,
+        json={
+            "name": "Updated directory",
+            "enabled": False,
+            "config": {"ca_certificate_pem": rotated_ca, "timeout": 5},
+            "secret": rotated_secret,
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    response = updated.json()
+    assert response["name"] == "Updated directory"
+    assert response["enabled"] is False
+    assert response["config"]["ca_certificate_pem"] == rotated_ca
+    assert response["config"]["timeout"] == 5
+    assert LDAP_CONFIG.items() <= response["config"].items()
+    assert "secret" not in response and "encrypted_secret" not in response
+
+    wrong_ca = await api_client.patch(path, json={"config": {"ca_certificate_pem": certificate_pem(ca=False)}})
+    assert wrong_ca.status_code == 422, wrong_ca.text
+    changed_source = await api_client.patch(path, json={"config": {"host": "other.example.com"}})
+    assert changed_source.status_code == 409, changed_source.text
+    assert (await api_client.get(path)).json() == response
+
+    cleared = await api_client.patch(path, json={"config": {"ca_certificate_pem": None}})
+    assert cleared.status_code == 200, cleared.text
+    assert "ca_certificate_pem" not in cleared.json()["config"]
+    async with session_factory() as session:
+        provider = await session.get(IdentityProvider, provider_id)
+        link = await session.get(ExternalIdentity, (provider_id, subject_id))
+        assert Encryption(test_settings.app.encryption_current_key).decrypt(provider.encrypted_secret) == rotated_secret
+        assert link.user_id == admin.id
+
+
 @pytest.mark.parametrize(
     "values",
     [
@@ -130,6 +209,6 @@ async def test_provider_api_requires_current_admin(api_client, account_factory, 
     user = await account_factory()
     api_client.cookies.set("access_token", access_token_factory(user, is_admin=True))
     path = f"{PROVIDERS}/test-provider"
-    for method, url in (("GET", PROVIDERS), ("POST", PROVIDERS), ("GET", path), ("DELETE", path)):
+    for method, url in (("GET", PROVIDERS), ("POST", PROVIDERS), ("GET", path), ("PATCH", path), ("DELETE", path)):
         response = await api_client.request(method, url)
         assert response.status_code == 403, response.text

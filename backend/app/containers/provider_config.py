@@ -1,11 +1,41 @@
-from typing import Annotated, ClassVar, Literal
+import re
+from typing import Annotated, ClassVar, Literal, TypedDict
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from cryptography import x509
+from cryptography.hazmat.primitives.serialization import Encoding
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, JsonValue, SecretStr, StringConstraints, with_config
 
 from app.containers.enums import ProviderProtocol
 
 type Host = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=253)]
 type DN = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
+ProviderName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
+ProviderSecret = Annotated[SecretStr, Field(min_length=1, max_length=4096)]
+
+_PEM_CERTIFICATES = re.compile(r"(?:-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----\s*)+")
+
+
+def validate_ca_certificate_pem(value: str) -> str:
+    error_message = "Upload a PEM file containing only CA certificates."
+    if not _PEM_CERTIFICATES.fullmatch(value):
+        raise ValueError(error_message)
+    try:
+        certificates = x509.load_pem_x509_certificates(value.encode("ascii"))
+        ca_certificates_only = all(
+            cert.extensions.get_extension_for_class(x509.BasicConstraints).value.ca for cert in certificates
+        )
+    except (ValueError, x509.ExtensionNotFound, x509.DuplicateExtension, x509.UnsupportedGeneralNameType):
+        raise ValueError(error_message) from None
+    if not ca_certificates_only:
+        raise ValueError(error_message)
+    return "".join(cert.public_bytes(Encoding.PEM).decode("ascii") for cert in certificates)
+
+
+type CACertificatePEM = Annotated[
+    str,
+    StringConstraints(strip_whitespace=True, min_length=1, max_length=32 * 1024),
+    AfterValidator(validate_ca_certificate_pem),
+]
 
 
 class ProviderConfig(BaseModel):
@@ -23,6 +53,7 @@ class LDAPConfig(ProviderConfig):
     bind_dn: DN
     login_attribute: Literal["mail", "uid"] = "mail"
     timeout: int = Field(default=3, ge=1, le=15)
+    ca_certificate_pem: CACertificatePEM | None = None
 
 
 class OIDCConfig(ProviderConfig):
@@ -38,3 +69,11 @@ class SAMLConfig(ProviderConfig):
     entity_id: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1024)]
     sso_url: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2048)]
     signing_certificate: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=16384)]
+
+
+@with_config(ConfigDict(extra="forbid"))
+class ProviderUpdate(TypedDict, total=False):
+    name: ProviderName
+    enabled: bool
+    config: dict[str, JsonValue]
+    secret: ProviderSecret | None

@@ -10,6 +10,7 @@ from app.api.v1.schemas.requests.identity_provider import (
     ProviderID,
 )
 from app.api.v1.schemas.responses.identity_provider import IdentityProviderListResponse, IdentityProviderResponse
+from app.containers.provider_config import ProviderUpdate
 from app.service.identity_service import IdentityService
 
 router = APIRouter(prefix="/v1/identity-providers", tags=["identity-provider"], dependencies=[Security(admin_only)])
@@ -41,6 +42,16 @@ async def get_providers(
 @router.get("/{provider_id}")
 async def get_provider(provider_id: ProviderID, identity_service: IdentityServiceDep) -> IdentityProviderResponse:
     provider = await identity_service.get_provider(provider_id)
+    return IdentityProviderResponse.model_validate(provider)
+
+
+@router.patch("/{provider_id}")
+async def update_provider(
+    provider_id: ProviderID,
+    body: ProviderUpdate,
+    identity_service: IdentityServiceDep,
+) -> IdentityProviderResponse:
+    provider = await identity_service.update_provider(provider_id, body)
     return IdentityProviderResponse.model_validate(provider)
 
 

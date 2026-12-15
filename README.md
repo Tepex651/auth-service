@@ -137,6 +137,11 @@ Before an API mutation request, fetch `GET /api/v1/auth/csrf` with credentials a
 
 Set `BROWSER_ORIGINS` to a JSON array of exact origins, with scheme and port as applicable. The same allowlist controls credentialed CORS and API mutations. In production, configure the HTTPS origin explicitly. Cookie authentication also applies to clients outside the web app. [Local settings example](.env.example)
 
+### LDAP TLS trust
+
+In **Identity providers**, upload an optional PEM CA certificate when creating or viewing an LDAP provider. IAM uses the uploaded CA for that provider's LDAPS connection. An empty CA setting uses the backend container's system trust store. Both modes verify the LDAP server certificate and hostname.
+In provider details, select **Use system trust store** to remove an uploaded CA. The API equivalent is `PATCH /api/v1/identity-providers/{id}` with `{"config":{"ca_certificate_pem":null}}`.
+
 ## Tests
 
 Install `uv` for the backend commands and run them from the repository root. [uv documentation](https://docs.astral.sh/uv/)

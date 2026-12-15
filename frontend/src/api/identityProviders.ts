@@ -15,6 +15,7 @@ interface LDAPConfig {
     bind_dn: string
     login_attribute: 'mail' | 'uid'
     timeout: number
+    ca_certificate_pem?: string | null
 }
 
 interface OIDCConfig {
@@ -43,6 +44,13 @@ export type CreateIdentityProvider =
     | ((LDAPProvider | OIDCProvider) & { secret: string })
     | (SAMLProvider & { secret?: string })
 
+export interface UpdateIdentityProvider {
+    name?: string
+    enabled?: boolean
+    config?: Partial<IdentityProvider['config']>
+    secret?: string | null
+}
+
 export function listIdentityProviders(offset: number, limit: number, signal?: AbortSignal) {
     const query = new URLSearchParams({ offset: String(offset), limit: String(limit) })
     return request<{ data: IdentityProvider[]; count: number }>(`${PROVIDERS}?${query}`, { signal })
@@ -56,6 +64,13 @@ export function createIdentityProvider(provider: CreateIdentityProvider) {
     return mutate<IdentityProvider>(PROVIDERS, 'POST', {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(provider),
+    })
+}
+
+export function updateIdentityProvider(id: string, changes: UpdateIdentityProvider) {
+    return mutate<IdentityProvider>(`${PROVIDERS}/${encodeURIComponent(id)}`, 'PATCH', {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(changes),
     })
 }
 

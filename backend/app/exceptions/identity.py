@@ -19,3 +19,8 @@ class IdentityProviderInUse(DomainException):
 class IdentityProviderSecretRequired(DomainException):
     error_type = "identity_provider_secret_required"
     http_status = 422
+
+
+class InvalidIdentityProviderConfiguration(DomainException):
+    error_type = "invalid_identity_provider_configuration"
+    http_status = 422

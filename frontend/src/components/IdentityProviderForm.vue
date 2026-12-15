@@ -2,15 +2,17 @@
     import { reactive, ref, watch } from 'vue'
 
     import { ProviderProtocol, type CreateIdentityProvider } from '@/api/identityProviders'
+    import LDAPCACertificateInput from '@/components/LDAPCACertificateInput.vue'
 
     defineProps<{ busy: boolean; error: string }>()
-    const emit = defineEmits<{ create: [provider: CreateIdentityProvider]; cancel: [] }>()
+    const emit = defineEmits<{ create: [provider: CreateIdentityProvider, caFile?: File]; cancel: [] }>()
 
     const name = ref('')
     const id = ref('')
     const enabled = ref(true)
     const protocol = ref(ProviderProtocol.LDAP)
     const secret = ref('')
+    const caFile = ref<File | null>(null)
     const ldap = reactive({
         host: '', port: 636, base_dn: '', bind_dn: '', login_attribute: 'mail' as 'mail' | 'uid', timeout: 3,
     })
@@ -22,13 +24,17 @@
         [ProviderProtocol.OIDC]: 'Client secret',
         [ProviderProtocol.SAML]: 'Secret (optional)',
     }
-    watch(protocol, () => { secret.value = '' })
+    watch(protocol, () => {
+        secret.value = ''
+        caFile.value = null
+    })
 
     function submit() {
         const metadata = { name: name.value, id: id.value, enabled: enabled.value }
         switch (protocol.value) {
             case ProviderProtocol.LDAP:
-                emit('create', { ...metadata, protocol: protocol.value, config: { ...ldap }, secret: secret.value })
+                emit('create', { ...metadata, protocol: protocol.value, config: { ...ldap }, secret: secret.value },
+                    caFile.value ?? undefined)
                 break
             case ProviderProtocol.OIDC:
                 emit('create', { ...metadata, protocol: protocol.value, config: { ...oidc }, secret: secret.value })
@@ -105,6 +111,7 @@
             <input v-model.number="ldap.timeout" type="number" min="1" max="15" required />
           </label>
         </div>
+        <LDAPCACertificateInput v-model="caFile" />
       </template>
 
       <template v-else-if="protocol === ProviderProtocol.OIDC">
