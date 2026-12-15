@@ -26,6 +26,18 @@ class InvalidIdentityProviderConfiguration(DomainException):
     http_status = 422
 
 
+class IdentityProviderUnavailable(DomainException):
+    error_type = "identity_provider_unavailable"
+    http_status = 503
+    message = "The sign-in provider is unavailable"
+
+
+class ExternalIdentityEmailConflict(DomainException):
+    error_type = "external_identity_email_conflict"
+    http_status = 409
+    message = "An IAM account already has this email. Contact your administrator to link the accounts."
+
+
 class ExternalIdentityEmailRequired(DomainException):
     error_type = "external_identity_email_required"
     http_status = 422

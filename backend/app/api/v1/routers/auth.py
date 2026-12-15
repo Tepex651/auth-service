@@ -4,7 +4,7 @@ from fastapi import APIRouter, Cookie, Depends, Response, status
 
 from app.api.dependencies.auth import get_current_user
 from app.api.dependencies.rate_limit import limit_login
-from app.api.dependencies.service import get_auth_service
+from app.api.dependencies.service import get_auth_service, get_iam_service, get_identity_service
 from app.api.exceptions import build_error_response
 from app.api.session_cookies import SessionCookies
 from app.api.v1.schemas.queries.token import ResetPasswordQuery
@@ -12,17 +12,22 @@ from app.api.v1.schemas.requests.mfa import ConfirmMFASetupRequest
 from app.api.v1.schemas.requests.user import (
     ConfirmResetUserPasswordRequest,
     CreateUserRequest,
-    LoginUserRequest,
+    LDAPLoginRequest,
+    LoginRequest,
     ResetUserPasswordRequest,
 )
+from app.api.v1.schemas.responses.identity_provider import LoginProviderResponse
 from app.api.v1.schemas.responses.mfa import MFAEnableResponse, MFARequiredResponse
 from app.api.v1.schemas.responses.token import AuthenticationSuccessResponse, LoginResponse
 from app.api.v1.schemas.responses.user import ConfirmResetPasswordResponse, RegisterResponse, ResetPasswordResponse
 from app.containers.auth import AuthTokens
+from app.containers.identity import LoginCredentials
 from app.db.models.user import User
 from app.exceptions.auth import InvalidRefreshToken, InvalidSession, RefreshTokenReuseDetected
 from app.exceptions.token import TokenExpired, TokenFormatInvalid, TokenNotFound, TokenRevoked, TokenValidatorMismatch
 from app.service.auth_service import AuthService
+from app.service.iam_service import IAMService
+from app.service.identity_service import IdentityService
 
 _INVALID_REFRESH_TOKEN = (
     InvalidRefreshToken,
@@ -52,17 +57,28 @@ def create_auth_router(session_cookies: SessionCookies) -> APIRouter:
 
     @router.post("/login", response_model=LoginResponse)
     async def login(
-        credentials: Annotated[LoginUserRequest, Depends(limit_login)],
+        credentials: Annotated[LoginRequest, Depends(limit_login)],
         response: Response,
-        auth_service: Annotated[AuthService, Depends(get_auth_service)],
+        iam_service: Annotated[IAMService, Depends(get_iam_service)],
     ) -> LoginResponse:
-        result = await auth_service.login(email=credentials.email, password=credentials.password)
+        identifier = credentials.login if isinstance(credentials, LDAPLoginRequest) else credentials.email
+        result = await iam_service.sign_in(credentials.provider_id, LoginCredentials(identifier, credentials.password))
 
         if isinstance(result, AuthTokens):
             session_cookies.set(response, result)
             return AuthenticationSuccessResponse()
 
         return MFARequiredResponse(challenge_token=result.challenge_token)
+
+    @router.get("/login-providers")
+    async def get_login_providers(
+        identity_service: Annotated[IdentityService, Depends(get_identity_service)],
+    ) -> list[LoginProviderResponse]:
+        providers = await identity_service.get_login_providers()
+        return [
+            LoginProviderResponse(id=provider_id, name=name, login_attribute=attribute)
+            for provider_id, name, attribute in providers
+        ]
 
     @router.post(
         "/refresh",

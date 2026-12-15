@@ -16,6 +16,7 @@ from app.exceptions.mfa import InvalidMFACode
 from app.exceptions.rate_limit import RateLimitExceeded
 from app.notification.email_notification import EmailNotification
 from app.service.auth_rate_limiter import AuthRateLimiter
+from app.service.authentication_service import AuthenticationService
 from app.service.challenge_service import ChallengeService
 from app.service.mfa.service import MFAService
 from app.service.token_service import TokenService
@@ -39,6 +40,7 @@ class AuthService:
         email_notification: EmailNotification,
         mfa_service: MFAService,
         rate_limiter: AuthRateLimiter,
+        authentication_service: AuthenticationService,
     ) -> None:
         self.user_service = user_service
         self.token_service = token_service
@@ -52,7 +54,7 @@ class AuthService:
         self._continue_fn_map = {
             ChallengeType.MFA_ENABLE: self._continue_mfa_enable,
             ChallengeType.MFA_DISABLE: self._continue_mfa_disable,
-            ChallengeType.LOGIN: self._continue_login_after_mfa,
+            ChallengeType.LOGIN: authentication_service.complete_login_after_mfa,
             ChallengeType.REFRESH: self._continue_refresh_after_mfa,
         }
 
@@ -62,25 +64,11 @@ class AuthService:
             raise AccountDisabled()
         return user
 
-    async def _complete_login(self, user_id: UUID) -> AuthTokens:
-        user = await self._get_session_user(user_id)
-        await self.user_service.update_last_login_now(user_id=user_id)
-        tokens = await self.token_service.issue_tokens(user_id=user_id, is_admin=user.is_admin)
-        self.logger.info("User logged in", user_id=user_id)
-
-        return tokens
-
     async def _complete_refresh(self, user: User, refresh_token_id: UUID) -> AuthTokens:
         tokens = await self.token_service.rotate_tokens(
             refresh_token_id=refresh_token_id, user_id=user.id, is_admin=user.is_admin
         )
         self.logger.info("Token refreshed", user_id=user.id)
-
-        return tokens
-
-    async def _continue_login_after_mfa(self, challenge: Challenge) -> AuthTokens:
-        tokens = await self._complete_login(user_id=challenge.user_id)
-        await self.challenge_service.finish_challenge(challenge_selector=challenge.selector)
 
         return tokens
 
@@ -123,19 +111,6 @@ class AuthService:
         await self.email_notification.send_verification_email(to=email, token=token)
 
         return user
-
-    async def login(self, email: EmailStr, password: SecretStr) -> AuthResult:
-        self.logger.info("Start logging")
-        user = await self.user_service.authenticate(email=email, password=password)
-
-        if user.mfa_enabled:
-            challenge_token = await self.challenge_service.start_challenge(
-                challenge_type=ChallengeType.LOGIN,
-                user_id=user.id,
-            )
-            return MFAVerificationRequired(challenge_token=challenge_token)
-
-        return await self._complete_login(user_id=user.id)
 
     async def logout(self, refresh_token: str) -> None:
         await self.token_service.revoke_refresh_session(raw_token=refresh_token)

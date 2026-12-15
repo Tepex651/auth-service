@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import JsonValue
 
 from app.api.v1.schemas.base import BaseResponseSchema
@@ -15,3 +17,9 @@ class IdentityProviderResponse(BaseResponseSchema):
 class IdentityProviderListResponse(BaseResponseSchema):
     data: list[IdentityProviderResponse]
     count: int
+
+
+class LoginProviderResponse(BaseResponseSchema):
+    id: str
+    name: str
+    login_attribute: Literal["mail", "uid"]

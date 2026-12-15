@@ -5,11 +5,13 @@ from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.dependencies.rate_limit import AuthRateLimiterDep
+from app.clients.ldap_connector import LDAPConnector
 from app.clients.smtp_client import SMTPClient
 from app.containers.enums import ChallengeType
 from app.db.session import get_db_session
 from app.notification.email_notification import EmailNotification
 from app.repository.challenge import ChallengeRepository
+from app.repository.external_identity import ExternalIdentityRepository
 from app.repository.identity_provider import IdentityProviderRepository
 from app.repository.mfa.user_mfa import UserMFARepository
 from app.repository.permission import PermissionRepository
@@ -20,7 +22,9 @@ from app.repository.user import UserRepository
 from app.security.hasher import AsyncSecureHasher
 from app.security.password.encryption import Encryption
 from app.service.auth_service import AuthService
+from app.service.authentication_service import AuthenticationService
 from app.service.challenge_service import ChallengeService
+from app.service.iam_service import IAMService
 from app.service.identity_service import IdentityService
 from app.service.mfa.methods import TotpMethod
 from app.service.mfa.service import MFAService
@@ -76,9 +80,15 @@ def get_user_service(
     )
 
 
-def get_identity_service(settings: SettingsDep, db_session: DBSessionDep) -> IdentityService:
+def get_identity_service(
+    settings: SettingsDep,
+    db_session: DBSessionDep,
+    user_service: Annotated[UserService, Depends(get_user_service)],
+) -> IdentityService:
     return IdentityService(
         provider_repository=IdentityProviderRepository(db_session),
+        external_identity_repository=ExternalIdentityRepository(db_session),
+        user_service=user_service,
         encryption=Encryption(
             current_key=settings.app.encryption_current_key,
             previous_key=settings.app.encryption_previous_key,
@@ -127,6 +137,29 @@ def get_challenge_service(settings: SettingsDep, db_session: DBSessionDep, hashe
     )
 
 
+def get_authentication_service(
+    settings: SettingsDep,
+    user_service: Annotated[UserService, Depends(get_user_service)],
+    token_service: Annotated[TokenService, Depends(get_token_service)],
+    challenge_service: Annotated[ChallengeService, Depends(get_challenge_service)],
+) -> AuthenticationService:
+    return AuthenticationService(
+        user_service=user_service,
+        token_service=token_service,
+        challenge_service=challenge_service,
+        ldap_connector=LDAPConnector(),
+        encryption=Encryption(settings.app.encryption_current_key, settings.app.encryption_previous_key),
+    )
+
+
+def get_iam_service(
+    _bcrypt_slot: Annotated[None, Depends(_reserve_bcrypt, scope="function")],
+    identity_service: Annotated[IdentityService, Depends(get_identity_service)],
+    authentication_service: Annotated[AuthenticationService, Depends(get_authentication_service)],
+) -> IAMService:
+    return IAMService(identity_service, authentication_service)
+
+
 def get_auth_service(
     # Enter before the session dependency so its commit or rollback finishes first.
     _bcrypt_slot: Annotated[None, Depends(_reserve_bcrypt, scope="function")],
@@ -136,6 +169,7 @@ def get_auth_service(
     challenge_service: Annotated[ChallengeService, Depends(get_challenge_service)],
     email_notification: Annotated[EmailNotification, Depends(get_email_notification)],
     rate_limiter: AuthRateLimiterDep,
+    authentication_service: Annotated[AuthenticationService, Depends(get_authentication_service)],
 ) -> AuthService:
     return AuthService(
         user_service=user_service,
@@ -144,6 +178,7 @@ def get_auth_service(
         mfa_service=mfa_service,
         challenge_service=challenge_service,
         rate_limiter=rate_limiter,
+        authentication_service=authentication_service,
     )
 
 

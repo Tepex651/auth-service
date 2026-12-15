@@ -1,8 +1,9 @@
 from typing import Annotated, Literal, Self
 
-from pydantic import AfterValidator, EmailStr, Field, SecretStr, model_validator
+from pydantic import AfterValidator, ConfigDict, EmailStr, Field, SecretStr, StringConstraints, model_validator
 
 from app.api.v1.schemas.base import BaseRequestSchema
+from app.api.v1.schemas.requests.identity_provider import ProviderID
 from app.constants import USER_EMAIL_MAX_LENGTH, USERNAME_MAX_LENGTH, Roles
 from app.security.password_policy import validate_new_password
 from app.security.stateful_token import SELECTOR_VALIDATOR_PATTERN
@@ -20,6 +21,18 @@ class CreateUserRequest(BaseRequestSchema):
 class LoginUserRequest(BaseRequestSchema):
     email: EmailStr
     password: SecretStr
+    provider_id: None = None
+
+
+class LDAPLoginRequest(BaseRequestSchema):
+    model_config = ConfigDict(extra="forbid")
+
+    provider_id: ProviderID
+    login: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
+    password: SecretStr = Field(max_length=4096)
+
+
+LoginRequest = LoginUserRequest | LDAPLoginRequest
 
 
 class ChangeUserPasswordRequest(BaseRequestSchema):

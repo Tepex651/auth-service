@@ -1,19 +1,27 @@
 from collections.abc import Sequence
+from typing import Literal
 
 from pydantic import SecretStr, ValidationError
 
 from app.containers.enums import ProviderProtocol
+from app.containers.identity import ProviderLoginSource, VerifiedLocal, VerifiedPrincipal
 from app.containers.provider_config import LDAPConfig, OIDCConfig, ProviderUpdate, SAMLConfig
 from app.db.models.identity_provider import IdentityProvider
+from app.db.models.user import User
 from app.exceptions.identity import (
+    ExternalIdentityEmailConflict,
     IdentityProviderAlreadyExists,
     IdentityProviderInUse,
     IdentityProviderNotFound,
     IdentityProviderSecretRequired,
+    IdentityProviderUnavailable,
     InvalidIdentityProviderConfiguration,
 )
+from app.exceptions.user import UserAlreadyExists
+from app.repository.external_identity import ExternalIdentityRepository
 from app.repository.identity_provider import IdentityProviderRepository
 from app.security.password.encryption import Encryption
+from app.service.user_service import UserService
 
 _CONFIG_MODELS = {
     ProviderProtocol.LDAP: LDAPConfig,
@@ -28,8 +36,16 @@ _IDENTITY_FIELDS = {
 
 
 class IdentityService:
-    def __init__(self, provider_repository: IdentityProviderRepository, encryption: Encryption) -> None:
+    def __init__(
+        self,
+        provider_repository: IdentityProviderRepository,
+        external_identity_repository: ExternalIdentityRepository,
+        user_service: UserService,
+        encryption: Encryption,
+    ) -> None:
         self.provider_repository = provider_repository
+        self.external_identity_repository = external_identity_repository
+        self.user_service = user_service
         self.encryption = encryption
 
     async def create_provider(
@@ -107,3 +123,46 @@ class IdentityService:
         if await self.provider_repository.has_external_identities(provider_id):
             raise IdentityProviderInUse()
         await self.provider_repository.delete(provider)
+
+    async def get_login_providers(self) -> list[tuple[str, str, Literal["mail", "uid"]]]:
+        options = await self.provider_repository.get_enabled_ldap_login_options()
+        return [
+            (provider_id, name, "uid" if attribute == "uid" else "mail") for provider_id, name, attribute in options
+        ]
+
+    async def resolve_login_source(
+        self, provider_id: str | None, *, for_update: bool = False
+    ) -> ProviderLoginSource | None:
+        if provider_id is None:
+            return None
+        provider = await self.provider_repository.get_by_id(provider_id, for_update=for_update)
+        if provider is None or not provider.enabled:
+            raise IdentityProviderUnavailable()
+        if provider.encrypted_secret is None and provider.protocol is not ProviderProtocol.SAML:
+            raise IdentityProviderUnavailable()
+        try:
+            config = _CONFIG_MODELS[provider.protocol].model_validate(provider.config)
+        except ValidationError:
+            raise IdentityProviderUnavailable() from None
+        return ProviderLoginSource(provider.id, config, provider.encrypted_secret)
+
+    async def resolve_user(self, verified: VerifiedPrincipal) -> User:
+        if isinstance(verified, VerifiedLocal):
+            return verified.user
+
+        provider_id = verified.source.provider_id
+        # Lock after the directory call. Deletion and concurrent first sign-ins use the same provider lock.
+        if await self.resolve_login_source(provider_id, for_update=True) != verified.source:
+            raise IdentityProviderUnavailable()
+
+        principal = verified.principal
+        subject_id = principal.subject_id
+        if user := await self.external_identity_repository.get_user(provider_id, subject_id):
+            return user
+
+        try:
+            user = await self.user_service.create_user(principal)
+        except UserAlreadyExists as error:
+            raise ExternalIdentityEmailConflict() from error
+        self.external_identity_repository.add(provider_id, subject_id, user)
+        return user

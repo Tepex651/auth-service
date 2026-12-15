@@ -3,7 +3,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import structlog
-from pydantic import EmailStr, SecretStr
+from pydantic import SecretStr
 
 from app.constants import USER_EMAIL_MAX_LENGTH, USERNAME_MAX_LENGTH, Roles
 from app.containers.identity import ExternalPrincipal
@@ -36,7 +36,7 @@ class UserService:
         self.role_repository = role_repository
         self.logger = structlog.get_logger(__name__)
 
-    async def authenticate(self, email: EmailStr, password: SecretStr) -> User:
+    async def authenticate(self, email: str, password: SecretStr) -> User:
         self.logger.info("Start authen")
         secret = password.get_secret_value()
         if len(secret.encode()) > BCRYPT_MAX_PASSWORD_BYTES:
