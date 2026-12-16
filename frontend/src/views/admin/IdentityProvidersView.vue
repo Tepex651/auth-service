@@ -7,6 +7,8 @@
         createIdentityProvider,
         deleteIdentityProvider,
         getIdentityProvider,
+        LDAPProfile,
+        ldapProfileLabels,
         listIdentityProviders,
         ProviderProtocol,
         updateIdentityProvider,
@@ -53,6 +55,12 @@
         login_attribute: 'Login attribute', timeout: 'Timeout (seconds)', issuer: 'Issuer URL',
         client_id: 'Client ID', entity_id: 'Entity ID', sso_url: 'SSO URL',
         signing_certificate: 'Signing certificate',
+    }
+
+    function providerTypeLabel(provider: IdentityProvider) {
+        return provider.protocol === ProviderProtocol.LDAP
+            ? ldapProfileLabels[provider.config.profile ?? LDAPProfile.OPENLDAP]
+            : provider.protocol.toUpperCase()
     }
 
     async function withSession<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -266,7 +274,7 @@
               <thead>
                 <tr>
                   <th scope="col">Name</th>
-                  <th scope="col">Protocol</th>
+                  <th scope="col">Provider type</th>
                   <th scope="col">Status</th>
                 </tr>
               </thead>
@@ -282,7 +290,7 @@
                     >{{ provider.name }}</button>
                     <span class="provider-id">{{ provider.id }}</span>
                   </td>
-                  <td>{{ provider.protocol.toUpperCase() }}</td>
+                  <td>{{ providerTypeLabel(provider) }}</td>
                   <td><span class="provider-status" :class="{ enabled: provider.enabled }">
                     {{ provider.enabled ? 'Enabled' : 'Disabled' }}
                   </span></td>
@@ -333,12 +341,12 @@
               <dl class="provider-details">
                 <dt>Provider ID</dt>
                 <dd>{{ selected.id }}</dd>
-                <dt>Protocol</dt>
-                <dd>{{ selected.protocol.toUpperCase() }}</dd>
+                <dt>Provider type</dt>
+                <dd>{{ providerTypeLabel(selected) }}</dd>
                 <dt>Status</dt>
                 <dd>{{ selected.enabled ? 'Enabled' : 'Disabled' }}</dd>
                 <template v-for="(value, field) in selected.config" :key="field">
-                  <template v-if="field !== 'ca_certificate_pem'">
+                  <template v-if="field !== 'ca_certificate_pem' && field !== 'profile'">
                     <dt>{{ configLabels[field] ?? field }}</dt>
                     <dd>{{ value }}</dd>
                   </template>

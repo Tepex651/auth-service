@@ -1,11 +1,10 @@
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import Literal
 
 from pydantic import SecretStr, ValidationError
 
 from app.constants import USER_EMAIL_MAX_LENGTH, USERNAME_MAX_LENGTH
-from app.containers.enums import ProviderProtocol
+from app.containers.enums import LDAPProfile, ProviderProtocol
 from app.containers.identity import ProviderLoginSource, VerifiedLocal, VerifiedPrincipal
 from app.containers.provider_config import LDAPConfig, OIDCConfig, ProviderUpdate, SAMLConfig
 from app.containers.user import CreateUserData
@@ -95,8 +94,16 @@ class IdentityService:
         config = provider.config
         if "config" in changes:
             config_model = _CONFIG_MODELS[provider.protocol]
+            patch = changes["config"]
+            merged = {**config, **patch}
+            old_profile = config.get("profile", LDAPProfile.OPENLDAP)
+            profile_changed = (
+                provider.protocol is ProviderProtocol.LDAP and merged.get("profile", old_profile) != old_profile
+            )
+            if profile_changed and "login_attribute" not in patch:
+                merged.pop("login_attribute", None)
             try:
-                updated = config_model.model_validate({**config, **changes["config"]})
+                updated = config_model.model_validate(merged)
             except ValidationError as error:
                 raise InvalidIdentityProviderConfiguration(error.errors(include_input=False)[0]["msg"]) from None
             config = updated.model_dump(mode="json", exclude_none=True)
@@ -104,7 +111,9 @@ class IdentityService:
                 config.get(field) != provider.config.get(field, config_model.model_fields[field].default)
                 for field in _IDENTITY_FIELDS[provider.protocol]
             )
-            if source_changed and await self.provider_repository.has_external_identities(provider_id):
+            if (source_changed or profile_changed) and await self.provider_repository.has_external_identities(
+                provider_id
+            ):
                 raise IdentityProviderInUse("Create a new provider to change the identity source of linked accounts.")
 
         encrypted_secret = provider.encrypted_secret
@@ -128,11 +137,8 @@ class IdentityService:
             raise IdentityProviderInUse()
         await self.provider_repository.delete(provider)
 
-    async def get_login_providers(self) -> list[tuple[str, str, Literal["mail", "uid"]]]:
-        options = await self.provider_repository.get_enabled_ldap_login_options()
-        return [
-            (provider_id, name, "uid" if attribute == "uid" else "mail") for provider_id, name, attribute in options
-        ]
+    async def get_login_providers(self) -> Sequence[IdentityProvider]:
+        return await self.provider_repository.get_enabled_by_protocols((ProviderProtocol.LDAP,))
 
     async def resolve_login_source(
         self, provider_id: str | None, *, for_update: bool = False

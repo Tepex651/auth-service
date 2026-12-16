@@ -12,7 +12,8 @@
     const providers = ref<LoginProvider[]>([])
     const providerId = ref('')
     const providersRequest = new AbortController()
-    const useUsername = computed(() => providers.value.find(item => item.id === providerId.value)?.login_attribute === 'uid')
+    const loginAttribute = computed(() => providers.value.find(item => item.id === providerId.value)?.login_attribute ?? 'mail')
+    const loginLabels = { mail: 'Email', uid: 'Username', userPrincipalName: 'User principal name', sAMAccountName: 'Username' }
     const challengeToken = ref(route.redirectedFrom?.meta.refreshChallenge ?? null)
     const code = ref('')
     const codeInput = ref<HTMLInputElement | null>(null)
@@ -23,7 +24,8 @@
     onMounted(async () => {
         codeInput.value?.focus()
         try {
-            providers.value = await getLoginProviders(providersRequest.signal)
+            const { data } = await getLoginProviders(providersRequest.signal)
+            providers.value = data
         } catch {
             // Local sign-in is available even when provider discovery fails.
         }
@@ -125,17 +127,17 @@
           <select id="login-provider" v-model="providerId" :disabled="isLoading" @change="changeProvider">
             <option value="">Local account</option>
             <option v-for="provider in providers" :key="provider.id" :value="provider.id">
-              {{ provider.name }} (LDAP)
+              {{ provider.name }} ({{ provider.protocol.toUpperCase() }})
             </option>
           </select>
         </div>
         <div class="form-field">
-          <label for="email">{{ useUsername ? 'Username' : 'Email' }}</label>
+          <label for="email">{{ loginLabels[loginAttribute] }}</label>
           <input
             id="email"
             v-model.trim="identifier"
-            :type="useUsername ? 'text' : 'email'"
-            :autocomplete="useUsername ? 'username' : 'email'"
+            :type="loginAttribute === 'mail' ? 'email' : 'text'"
+            :autocomplete="loginAttribute === 'mail' ? 'email' : 'username'"
             required
           />
         </div>

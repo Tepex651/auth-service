@@ -109,8 +109,7 @@ in the web app, which calls `GET /api/v1/auth/confirm-email` with the one-time t
 
 `POST /api/v1/auth/login` accepts a single `LoginRequest` with `login`, `password`, and an optional
 `provider_id`. For local sign-in, put the account email in `login` and omit `provider_id`.
-For LDAP sign-in, send the provider ID and put the directory email (`mail`) or username (`uid`)
-in `login`, according to the provider's `login_attribute`.
+For LDAP sign-in, send the provider ID and enter the value of the provider's configured `login_attribute` in `login`.
 
 To confirm a password reset, send JSON with `token`, `new_password`, and `confirm_password` to
 `POST /api/v1/auth/reset-password/confirm`. A successful reset returns `200` with a JSON
@@ -143,7 +142,16 @@ Before an API mutation request, fetch `GET /api/v1/auth/csrf` with credentials a
 
 Set `BROWSER_ORIGINS` to a JSON array of exact origins, with scheme and port as applicable. The same allowlist controls credentialed CORS and API mutations. In production, configure the HTTPS origin explicitly. Cookie authentication also applies to clients outside the web app. [Local settings example](.env.example)
 
-### LDAP TLS trust
+### LDAP providers
+
+In **Identity providers**, select **LDAP — OpenLDAP** or **LDAP — Active Directory**. Both use `protocol: "ldap"` and store the directory profile in `config.profile`.
+
+| Profile | Login attributes | Account link |
+| --- | --- | --- |
+| `openldap` (default, including existing providers) | `mail` (default), `uid` | `entryUUID` |
+| `active_directory` | `userPrincipalName` (default), `sAMAccountName` | `objectGUID` |
+
+Both profiles use `mail` when creating the local account on first sign-in. The provider's profile can be changed only when it has no linked accounts.
 
 In **Identity providers**, upload an optional PEM CA certificate when creating or viewing an LDAP provider. IAM uses the uploaded CA for that provider's LDAPS connection. An empty CA setting uses the backend container's system trust store. Both modes verify the LDAP server certificate and hostname.
 In provider details, select **Use system trust store** to remove an uploaded CA. The API equivalent is `PATCH /api/v1/identity-providers/{id}` with `{"config":{"ca_certificate_pem":null}}`.

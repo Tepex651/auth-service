@@ -8,8 +8,11 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.serialization import Encoding
+from sqlalchemy import delete
 
-from app.containers.enums import ProviderProtocol
+from app.clients.ldap_connector import LDAPConnector
+from app.containers.enums import LDAPProfile, ProviderProtocol
+from app.containers.identity import ExternalPrincipal
 from app.db.models.external_identity import ExternalIdentity
 from app.db.models.identity_provider import IdentityProvider
 from app.security.password.encryption import Encryption
@@ -181,6 +184,71 @@ async def test_admin_updates_ldap_provider_and_can_reset_custom_ca(admin, api_cl
         link = await session.get(ExternalIdentity, (provider_id, subject_id))
         assert Encryption(test_settings.app.encryption_current_key).decrypt(provider.encrypted_secret) == rotated_secret
         assert link.user_id == admin.id
+
+
+async def test_ldap_profiles_with_legacy_config_and_linked_accounts(
+    admin, api_client, access_token_factory, session_factory, mocker
+):
+    provider_id = f"it-ldap-{uuid4().hex}"
+    path = f"{PROVIDERS}/{provider_id}"
+    created = await api_client.post(
+        PROVIDERS,
+        json={
+            "id": provider_id,
+            "name": "Directory",
+            "protocol": "ldap",
+            "config": LDAP_CONFIG,
+            "secret": token_urlsafe(),
+        },
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["config"]["profile"] == "openldap"
+
+    async with session_factory.begin() as session:
+        provider = await session.get(IdentityProvider, provider_id)
+        provider.config = {key: value for key, value in provider.config.items() if key != "profile"}
+
+    assert (await api_client.get(path)).json()["config"]["profile"] == "openldap"
+    switched = await api_client.patch(path, json={"config": {"profile": "active_directory"}})
+    assert switched.status_code == 200, switched.text
+    assert switched.json()["config"]["login_attribute"] == "userPrincipalName"
+    invalid = await api_client.patch(path, json={"config": {"login_attribute": "uid"}})
+    assert invalid.status_code == 422, invalid.text
+    providers = await api_client.get("/api/v1/auth/login-providers")
+    assert providers.status_code == 200, providers.text
+    assert {
+        "id": provider_id,
+        "name": "Directory",
+        "protocol": "ldap",
+        "login_attribute": "userPrincipalName",
+    } in providers.json()["data"]
+
+    subject = str(uuid4())
+    email = f"it-{uuid4().hex}@example.com"
+    connector = mocker.patch.object(LDAPConnector, "authenticate", return_value=ExternalPrincipal(subject, email, None))
+    signed_in = await api_client.post(
+        "/api/v1/auth/login", json={"provider_id": provider_id, "login": email, "password": token_urlsafe()}
+    )
+    assert signed_in.status_code == 200, signed_in.text
+    assert connector.await_args.args[0].profile is LDAPProfile.ACTIVE_DIRECTORY
+    api_client.cookies.clear()
+    api_client.cookies.set("access_token", access_token_factory(admin, is_admin=True))
+
+    blocked = await api_client.patch(path, json={"config": {"profile": "openldap"}})
+    assert blocked.status_code == 409, blocked.text
+    assert blocked.json()["error"] == "identity_provider_in_use"
+    updated = await api_client.patch(path, json={"config": {"login_attribute": "sAMAccountName"}})
+    assert updated.status_code == 200, updated.text
+    assert updated.json()["config"]["profile"] == "active_directory"
+
+    async with session_factory.begin() as session:
+        assert await session.get(ExternalIdentity, (provider_id, subject)) is not None
+        await session.execute(delete(ExternalIdentity).where(ExternalIdentity.provider_id == provider_id))
+
+    switched_back = await api_client.patch(path, json={"config": {"profile": "openldap"}})
+    assert switched_back.status_code == 200, switched_back.text
+    assert switched_back.json()["config"]["profile"] == "openldap"
+    assert switched_back.json()["config"]["login_attribute"] == "mail"
 
 
 @pytest.mark.parametrize(

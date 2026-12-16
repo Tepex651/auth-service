@@ -1,12 +1,15 @@
 from typing import Annotated
 
+import structlog
 from fastapi import APIRouter, Cookie, Depends, Response, status
+from pydantic import ValidationError
 
 from app.api.dependencies.auth import get_current_user
 from app.api.dependencies.rate_limit import limit_login
 from app.api.dependencies.service import get_auth_service, get_iam_service, get_identity_service
 from app.api.exceptions import build_error_response
 from app.api.session_cookies import SessionCookies
+from app.api.v1.schemas.base import ListResponse
 from app.api.v1.schemas.queries.token import ResetPasswordQuery
 from app.api.v1.schemas.requests.mfa import ConfirmMFASetupRequest
 from app.api.v1.schemas.requests.user import (
@@ -27,6 +30,8 @@ from app.exceptions.token import TokenExpired, TokenFormatInvalid, TokenNotFound
 from app.service.auth_service import AuthService
 from app.service.iam_service import IAMService
 from app.service.identity_service import IdentityService
+
+logger = structlog.get_logger(__name__)
 
 _INVALID_REFRESH_TOKEN = (
     InvalidRefreshToken,
@@ -73,12 +78,15 @@ def create_auth_router(session_cookies: SessionCookies) -> APIRouter:
     @router.get("/login-providers")
     async def get_login_providers(
         identity_service: Annotated[IdentityService, Depends(get_identity_service)],
-    ) -> list[LoginProviderResponse]:
+    ) -> ListResponse[LoginProviderResponse]:
         providers = await identity_service.get_login_providers()
-        return [
-            LoginProviderResponse(id=provider_id, name=name, login_attribute=attribute)
-            for provider_id, name, attribute in providers
-        ]
+        data = []
+        for provider in providers:
+            try:
+                data.append(LoginProviderResponse.from_provider(provider))
+            except ValidationError:
+                logger.warning("login_provider_configuration_invalid", provider_id=provider.id)
+        return ListResponse[LoginProviderResponse](data=data, count=len(data))
 
     @router.post(
         "/refresh",

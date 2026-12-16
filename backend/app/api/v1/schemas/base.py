@@ -12,6 +12,11 @@ class BaseResponseSchema(BaseModel):
     pass
 
 
+class ListResponse[T](BaseResponseSchema):
+    data: list[T]
+    count: int
+
+
 class BaseQuerySchema(BaseModel):
     limit: int = 100
     offset: int = 0

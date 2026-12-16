@@ -39,13 +39,13 @@ class IdentityProviderRepository(BaseRepository[IdentityProvider]):
             IdentityProvider, provider_id, with_for_update=for_update, populate_existing=for_update
         )
 
-    async def get_enabled_ldap_login_options(self) -> Sequence[tuple[str, str, str | None]]:
+    async def get_enabled_by_protocols(self, protocols: Sequence[ProviderProtocol]) -> Sequence[IdentityProvider]:
         stmt = (
-            select(IdentityProvider.id, IdentityProvider.name, IdentityProvider.config["login_attribute"].as_string())
-            .where(IdentityProvider.enabled.is_(True), IdentityProvider.protocol == ProviderProtocol.LDAP)
+            select(IdentityProvider)
+            .where(IdentityProvider.enabled.is_(True), IdentityProvider.protocol.in_(protocols))
             .order_by(IdentityProvider.id)
         )
-        return (await self.session.execute(stmt)).tuples().all()
+        return (await self.session.scalars(stmt)).all()
 
     async def has_external_identities(self, provider_id: str) -> bool:
         links = select(ExternalIdentity.provider_id).where(ExternalIdentity.provider_id == provider_id)

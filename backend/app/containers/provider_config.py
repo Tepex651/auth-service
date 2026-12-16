@@ -1,11 +1,21 @@
 import re
-from typing import Annotated, ClassVar, Literal, TypedDict
+from typing import Annotated, ClassVar, Self, TypedDict
 
 from cryptography import x509
 from cryptography.hazmat.primitives.serialization import Encoding
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, JsonValue, SecretStr, StringConstraints, with_config
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    JsonValue,
+    SecretStr,
+    StringConstraints,
+    model_validator,
+    with_config,
+)
 
-from app.containers.enums import ProviderProtocol
+from app.containers.enums import LDAPLoginAttribute, LDAPProfile, ProviderProtocol
 
 type Host = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=253)]
 type DN = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
@@ -13,6 +23,10 @@ ProviderName = Annotated[str, StringConstraints(strip_whitespace=True, min_lengt
 ProviderSecret = Annotated[SecretStr, Field(min_length=1, max_length=4096)]
 
 _PEM_CERTIFICATES = re.compile(r"(?:-----BEGIN CERTIFICATE-----\r?\n[A-Za-z0-9+/=\r\n]+-----END CERTIFICATE-----\s*)+")
+_LDAP_LOGIN_ATTRIBUTES = {
+    LDAPProfile.OPENLDAP: (LDAPLoginAttribute.MAIL, LDAPLoginAttribute.UID),
+    LDAPProfile.ACTIVE_DIRECTORY: (LDAPLoginAttribute.USER_PRINCIPAL_NAME, LDAPLoginAttribute.SAM_ACCOUNT_NAME),
+}
 
 
 def validate_ca_certificate_pem(value: str) -> str:
@@ -47,13 +61,21 @@ class ProviderConfig(BaseModel):
 class LDAPConfig(ProviderConfig):
     protocol: ClassVar[ProviderProtocol] = ProviderProtocol.LDAP
 
+    profile: LDAPProfile = LDAPProfile.OPENLDAP
     host: Host
     port: int = Field(default=636, ge=1, le=65535)
     base_dn: DN
     bind_dn: DN
-    login_attribute: Literal["mail", "uid"] = "mail"
+    login_attribute: LDAPLoginAttribute = Field(default_factory=lambda data: _LDAP_LOGIN_ATTRIBUTES[data["profile"]][0])
     timeout: int = Field(default=3, ge=1, le=15)
-    ca_certificate_pem: CACertificatePEM | None = None
+    ca_certificate_pem: CACertificatePEM | None = Field(default=None, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def validate_login_attribute(self) -> Self:
+        allowed = _LDAP_LOGIN_ATTRIBUTES[self.profile]
+        if self.login_attribute not in allowed:
+            raise ValueError(f"Login attribute for {self.profile} must be one of: {', '.join(allowed)}")
+        return self
 
 
 class OIDCConfig(ProviderConfig):

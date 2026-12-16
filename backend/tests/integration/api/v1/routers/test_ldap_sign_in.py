@@ -217,8 +217,22 @@ async def test_discovery_only_exposes_enabled_ldap_providers(
     api_app, api_client, ldap_provider, session_factory, test_settings, mocker
 ):
     provider_id, _ = ldap_provider
+    ad_provider_id = f"it-ad-{uuid4().hex}"
     oidc_provider_id = f"it-oidc-{uuid4().hex}"
     async with session_factory.begin() as session:
+        ldap = await session.get(IdentityProvider, provider_id)
+        ad_config = dict(ldap.config, profile="active_directory")
+        ad_config.pop("login_attribute")
+        session.add(
+            IdentityProvider(
+                id=ad_provider_id,
+                name="Active Directory",
+                protocol=ProviderProtocol.LDAP,
+                enabled=True,
+                config=ad_config,
+                encrypted_secret=ldap.encrypted_secret,
+            )
+        )
         session.add(
             IdentityProvider(
                 id=oidc_provider_id,
@@ -231,10 +245,23 @@ async def test_discovery_only_exposes_enabled_ldap_providers(
         )
 
     discovered = await api_client.get("/api/v1/auth/login-providers")
-    assert discovered.status_code == 200
-    selected = [item for item in discovered.json() if item["id"] == provider_id]
-    assert selected == [{"id": provider_id, "name": "Directory", "login_attribute": "uid"}]
-    assert not any(item["name"] == "OIDC" for item in discovered.json())
+    assert discovered.status_code == 200, discovered.text
+    payload = discovered.json()
+    assert payload["count"] == len(payload["data"])
+    providers = {item["id"]: item for item in payload["data"]}
+    assert providers[provider_id] == {
+        "id": provider_id,
+        "name": "Directory",
+        "protocol": "ldap",
+        "login_attribute": "uid",
+    }
+    assert providers[ad_provider_id] == {
+        "id": ad_provider_id,
+        "name": "Active Directory",
+        "protocol": "ldap",
+        "login_attribute": "userPrincipalName",
+    }
+    assert oidc_provider_id not in providers
     async with session_factory() as session:
         user_service = get_user_service(session, api_app.state.hasher)
         source = await get_identity_service(test_settings, session, user_service).resolve_login_source(oidc_provider_id)
@@ -244,6 +271,8 @@ async def test_discovery_only_exposes_enabled_ldap_providers(
     async with session_factory.begin() as session:
         provider = await session.get(IdentityProvider, provider_id)
         provider.enabled = False
+        ad_provider = await session.get(IdentityProvider, ad_provider_id)
+        ad_provider.config = ad_provider.config | {"login_attribute": "uid"}
 
     connector = mocker.patch.object(LDAPConnector, "authenticate")
     for unavailable_id in (provider_id, oidc_provider_id):
@@ -254,4 +283,7 @@ async def test_discovery_only_exposes_enabled_ldap_providers(
         assert result.status_code == 503, result.text
     connector.assert_not_awaited()
     discovered = await api_client.get("/api/v1/auth/login-providers")
-    assert provider_id not in {item["id"] for item in discovered.json()}
+    assert discovered.status_code == 200, discovered.text
+    payload = discovered.json()
+    assert payload["count"] == len(payload["data"])
+    assert {provider_id, ad_provider_id, oidc_provider_id}.isdisjoint(item["id"] for item in payload["data"])

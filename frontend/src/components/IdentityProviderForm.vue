@@ -1,7 +1,7 @@
 <script setup lang="ts">
-    import { reactive, ref, watch } from 'vue'
+    import { computed, reactive, ref, watch } from 'vue'
 
-    import { ProviderProtocol, type CreateIdentityProvider } from '@/api/identityProviders'
+    import { LDAPProfile, ldapProfileLabels, ProviderProtocol, type CreateIdentityProvider, type LDAPLoginAttribute } from '@/api/identityProviders'
     import LDAPCACertificateInput from '@/components/LDAPCACertificateInput.vue'
 
     defineProps<{ busy: boolean; error: string }>()
@@ -10,11 +10,21 @@
     const name = ref('')
     const id = ref('')
     const enabled = ref(true)
-    const protocol = ref(ProviderProtocol.LDAP)
+    const providerType = ref<LDAPProfile | ProviderProtocol.OIDC | ProviderProtocol.SAML>(LDAPProfile.OPENLDAP)
+    const protocol = computed(() => {
+        const value = providerType.value
+        return value === ProviderProtocol.OIDC || value === ProviderProtocol.SAML ? value : ProviderProtocol.LDAP
+    })
+    const ldapProfile = computed(() => providerType.value === LDAPProfile.ACTIVE_DIRECTORY
+        ? LDAPProfile.ACTIVE_DIRECTORY : LDAPProfile.OPENLDAP)
+    const loginAttributes: Record<LDAPProfile, readonly [LDAPLoginAttribute, LDAPLoginAttribute]> = {
+        [LDAPProfile.OPENLDAP]: ['mail', 'uid'],
+        [LDAPProfile.ACTIVE_DIRECTORY]: ['userPrincipalName', 'sAMAccountName'],
+    }
     const secret = ref('')
     const caFile = ref<File | null>(null)
     const ldap = reactive({
-        host: '', port: 636, base_dn: '', bind_dn: '', login_attribute: 'mail' as 'mail' | 'uid', timeout: 3,
+        host: '', port: 636, base_dn: '', bind_dn: '', login_attribute: 'mail' as LDAPLoginAttribute, timeout: 3,
     })
     const oidc = reactive({ issuer: '', client_id: '' })
     const saml = reactive({ entity_id: '', sso_url: '', signing_certificate: '' })
@@ -28,13 +38,15 @@
         secret.value = ''
         caFile.value = null
     })
+    watch(ldapProfile, profile => { ldap.login_attribute = loginAttributes[profile][0] })
 
     function submit() {
         const metadata = { name: name.value, id: id.value, enabled: enabled.value }
         switch (protocol.value) {
             case ProviderProtocol.LDAP:
-                emit('create', { ...metadata, protocol: protocol.value, config: { ...ldap }, secret: secret.value },
-                    caFile.value ?? undefined)
+                emit('create', {
+                    ...metadata, protocol: protocol.value, config: { ...ldap, profile: ldapProfile.value }, secret: secret.value,
+                }, caFile.value ?? undefined)
                 break
             case ProviderProtocol.OIDC:
                 emit('create', { ...metadata, protocol: protocol.value, config: { ...oidc }, secret: secret.value })
@@ -71,9 +83,9 @@
         <small id="provider-id-help">Start with a lowercase letter or digit. Use lowercase letters, digits, hyphens, or underscores.</small>
       </div>
       <label class="form-field">
-        Protocol
-        <select v-model="protocol">
-          <option :value="ProviderProtocol.LDAP">LDAP</option>
+        Provider type
+        <select v-model="providerType">
+          <option v-for="(label, profile) in ldapProfileLabels" :key="profile" :value="profile">{{ label }}</option>
           <option :value="ProviderProtocol.OIDC">OIDC</option>
           <option :value="ProviderProtocol.SAML">SAML</option>
         </select>
@@ -102,8 +114,9 @@
           <label class="form-field">
             Login attribute
             <select v-model="ldap.login_attribute">
-              <option value="mail">mail</option>
-              <option value="uid">uid</option>
+              <option v-for="attribute in loginAttributes[ldapProfile]" :key="attribute" :value="attribute">
+                {{ attribute }}
+              </option>
             </select>
           </label>
           <label class="form-field">

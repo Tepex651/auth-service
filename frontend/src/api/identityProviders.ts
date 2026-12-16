@@ -1,4 +1,4 @@
-import { mutate, request } from './auth'
+import { mutate, request, type ListResponse } from './auth'
 
 const PROVIDERS = '/api/v1/identity-providers'
 
@@ -8,12 +8,25 @@ export enum ProviderProtocol {
     SAML = 'saml',
 }
 
+export enum LDAPProfile {
+    OPENLDAP = 'openldap',
+    ACTIVE_DIRECTORY = 'active_directory',
+}
+
+export type LDAPLoginAttribute = 'mail' | 'uid' | 'userPrincipalName' | 'sAMAccountName'
+
+export const ldapProfileLabels: Record<LDAPProfile, string> = {
+    [LDAPProfile.OPENLDAP]: 'LDAP — OpenLDAP',
+    [LDAPProfile.ACTIVE_DIRECTORY]: 'LDAP — Active Directory',
+}
+
 interface LDAPConfig {
+    profile: LDAPProfile
     host: string
     port: number
     base_dn: string
     bind_dn: string
-    login_attribute: 'mail' | 'uid'
+    login_attribute: LDAPLoginAttribute
     timeout: number
     ca_certificate_pem?: string | null
 }
@@ -53,7 +66,7 @@ export interface UpdateIdentityProvider {
 
 export function listIdentityProviders(offset: number, limit: number, signal?: AbortSignal) {
     const query = new URLSearchParams({ offset: String(offset), limit: String(limit) })
-    return request<{ data: IdentityProvider[]; count: number }>(`${PROVIDERS}?${query}`, { signal })
+    return request<ListResponse<IdentityProvider>>(`${PROVIDERS}?${query}`, { signal })
 }
 
 export function getIdentityProvider(id: string, signal?: AbortSignal) {

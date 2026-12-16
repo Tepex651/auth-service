@@ -1,3 +1,5 @@
+import type { LDAPLoginAttribute, ProviderProtocol } from './identityProviders'
+
 const AUTH = '/api/v1/auth'
 const ME = '/api/v1/users/me'
 const CHALLENGE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43}$/
@@ -17,10 +19,16 @@ interface MessageResponse {
 
 type LoginResponse = (MessageResponse & { challenge_token?: never }) | { challenge_token: string }
 
+export interface ListResponse<T> {
+    data: T[]
+    count: number
+}
+
 export interface LoginProvider {
     id: string
     name: string
-    login_attribute: 'mail' | 'uid'
+    protocol: ProviderProtocol
+    login_attribute: LDAPLoginAttribute | null
 }
 
 interface ErrorDetail {
@@ -117,7 +125,7 @@ function withSessionLock<T>(callback: () => Promise<T>): Promise<T> {
 }
 
 export function getLoginProviders(signal?: AbortSignal) {
-    return request<LoginProvider[]>(`${AUTH}/login-providers`, { signal })
+    return request<ListResponse<LoginProvider>>(`${AUTH}/login-providers`, { signal })
 }
 
 export function login(identifier: string, password: string, providerId?: string) {
