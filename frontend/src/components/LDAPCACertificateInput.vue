@@ -1,7 +1,7 @@
 <script setup lang="ts">
     import { ref, useId, watch } from 'vue'
 
-    defineProps<{ disabled?: boolean }>()
+    defineProps<{ disabled?: boolean; hasCurrentCertificate?: boolean }>()
     const file = defineModel<File | null>({ required: true })
     const id = useId()
     const input = ref<HTMLInputElement | null>(null)
@@ -43,7 +43,8 @@
       :aria-describedby="`${id}-help`"
       @change="selectFile"
     />
-    <small :id="`${id}-help`">Upload a PEM file for a private CA. An empty CA setting uses the system trust store.</small>
+    <small v-if="hasCurrentCertificate" :id="`${id}-help`">The current certificate is kept unless you upload a replacement.</small>
+    <small v-else :id="`${id}-help`">Upload a PEM file for a private CA. An empty CA setting uses the system trust store.</small>
     <p v-if="error" class="certificate-error" role="alert">{{ error }}</p>
     <button v-if="file || error" type="button" class="clear-file" :disabled="disabled" @click="clearFile">
       Clear selected file

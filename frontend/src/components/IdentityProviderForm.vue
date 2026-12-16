@@ -1,16 +1,37 @@
 <script setup lang="ts">
     import { computed, reactive, ref, watch } from 'vue'
 
-    import { LDAPProfile, ldapProfileLabels, ProviderProtocol, type CreateIdentityProvider, type LDAPLoginAttribute } from '@/api/identityProviders'
+    import {
+        LDAPProfile, ldapProfileLabels, ProviderProtocol,
+        type CreateIdentityProvider, type IdentityProvider, type LDAPConfigPatch, type LDAPLoginAttribute,
+        type UpdateIdentityProvider,
+    } from '@/api/identityProviders'
     import LDAPCACertificateInput from '@/components/LDAPCACertificateInput.vue'
 
-    defineProps<{ busy: boolean; error: string }>()
-    const emit = defineEmits<{ create: [provider: CreateIdentityProvider, caFile?: File]; cancel: [] }>()
+    const props = defineProps<{
+        busy: boolean
+        error: string
+        mode?: 'settings' | 'config'
+        provider?: IdentityProvider
+        hasLinkedAccounts?: boolean
+    }>()
+    const emit = defineEmits<{
+        create: [provider: CreateIdentityProvider, caFile?: File]
+        updateSettings: [changes: UpdateIdentityProvider]
+        replaceConfig: [config: IdentityProvider['config'], caFile?: File]
+        patchConfig: [changes: LDAPConfigPatch, caFile?: File]
+        cancel: []
+    }>()
 
-    const name = ref('')
-    const id = ref('')
-    const enabled = ref(true)
-    const providerType = ref<LDAPProfile | ProviderProtocol.OIDC | ProviderProtocol.SAML>(LDAPProfile.OPENLDAP)
+    const provider = props.provider
+    const name = ref(provider?.name ?? '')
+    const id = ref(provider?.id ?? '')
+    const enabled = ref(provider?.enabled ?? true)
+    const providerType = ref<LDAPProfile | ProviderProtocol.OIDC | ProviderProtocol.SAML>(
+        provider?.protocol === ProviderProtocol.LDAP
+            ? provider.config.profile ?? LDAPProfile.OPENLDAP
+            : provider?.protocol ?? LDAPProfile.OPENLDAP,
+    )
     const protocol = computed(() => {
         const value = providerType.value
         return value === ProviderProtocol.OIDC || value === ProviderProtocol.SAML ? value : ProviderProtocol.LDAP
@@ -23,11 +44,30 @@
     }
     const secret = ref('')
     const caFile = ref<File | null>(null)
-    const ldap = reactive({
+    const useSystemTrust = ref(false)
+    const initialLDAPConfig = {
         host: '', port: 636, base_dn: '', bind_dn: '', login_attribute: 'mail' as LDAPLoginAttribute, timeout: 3,
+        ...(provider?.protocol === ProviderProtocol.LDAP ? provider.config : undefined),
+    }
+    const ldap = reactive({ ...initialLDAPConfig })
+    const restrictedConfig = computed(() => props.mode === 'config' && props.hasLinkedAccounts === true)
+    const ldapChanges = computed<LDAPConfigPatch>(() => {
+        const changes: LDAPConfigPatch = {}
+        if (ldap.bind_dn !== initialLDAPConfig.bind_dn) changes.bind_dn = ldap.bind_dn
+        if (ldap.login_attribute !== initialLDAPConfig.login_attribute) changes.login_attribute = ldap.login_attribute
+        if (ldap.timeout !== initialLDAPConfig.timeout) changes.timeout = ldap.timeout
+        if (useSystemTrust.value) changes.ca_certificate_pem = null
+        return changes
     })
-    const oidc = reactive({ issuer: '', client_id: '' })
-    const saml = reactive({ entity_id: '', sso_url: '', signing_certificate: '' })
+    const canSave = computed(() => !restrictedConfig.value || caFile.value !== null || Object.keys(ldapChanges.value).length > 0)
+    const oidc = reactive({
+        issuer: '', client_id: '',
+        ...(provider?.protocol === ProviderProtocol.OIDC ? provider.config : undefined),
+    })
+    const saml = reactive({
+        entity_id: '', sso_url: '', signing_certificate: '',
+        ...(provider?.protocol === ProviderProtocol.SAML ? provider.config : undefined),
+    })
 
     const secretLabels = {
         [ProviderProtocol.LDAP]: 'Bind password',
@@ -39,23 +79,44 @@
         caFile.value = null
     })
     watch(ldapProfile, profile => { ldap.login_attribute = loginAttributes[profile][0] })
+    watch(useSystemTrust, enabled => { if (enabled) caFile.value = null })
 
-    function submit() {
-        const metadata = { name: name.value, id: id.value, enabled: enabled.value }
+    function configuration() {
         switch (protocol.value) {
             case ProviderProtocol.LDAP:
-                emit('create', {
-                    ...metadata, protocol: protocol.value, config: { ...ldap, profile: ldapProfile.value }, secret: secret.value,
-                }, caFile.value ?? undefined)
-                break
+                return {
+                    protocol: ProviderProtocol.LDAP,
+                    config: {
+                        ...ldap, profile: ldapProfile.value,
+                        ...(useSystemTrust.value ? { ca_certificate_pem: null } : {}),
+                    },
+                } as const
             case ProviderProtocol.OIDC:
-                emit('create', { ...metadata, protocol: protocol.value, config: { ...oidc }, secret: secret.value })
-                break
+                return { protocol: ProviderProtocol.OIDC, config: { ...oidc } } as const
             case ProviderProtocol.SAML:
-                emit('create', {
-                    ...metadata, protocol: protocol.value, config: { ...saml }, secret: secret.value || undefined,
-                })
-                break
+                return { protocol: ProviderProtocol.SAML, config: { ...saml } } as const
+        }
+    }
+
+    function submit() {
+        if (props.mode === 'settings') {
+            emit('updateSettings', { name: name.value, enabled: enabled.value, secret: secret.value || undefined })
+            return
+        }
+        if (restrictedConfig.value) {
+            if (canSave.value) emit('patchConfig', ldapChanges.value, caFile.value ?? undefined)
+            return
+        }
+        const settings = configuration()
+        if (props.mode === 'config') {
+            emit('replaceConfig', settings.config, caFile.value ?? undefined)
+            return
+        }
+        const metadata = { name: name.value, id: id.value, enabled: enabled.value }
+        if (settings.protocol === ProviderProtocol.SAML) {
+            emit('create', { ...metadata, ...settings, secret: secret.value || undefined })
+        } else {
+            emit('create', { ...metadata, ...settings, secret: secret.value }, caFile.value ?? undefined)
         }
     }
 </script>
@@ -63,11 +124,11 @@
 <template>
   <form class="auth-form provider-form" aria-labelledby="provider-panel-title" @submit.prevent="submit">
     <fieldset :disabled="busy">
-      <label class="form-field">
+      <label v-if="mode !== 'config'" class="form-field">
         Name
         <input v-model.trim="name" maxlength="100" required />
       </label>
-      <div class="form-field">
+      <div v-if="!mode" class="form-field">
         <label for="identity-provider-id">Provider ID</label>
         <input
           id="identity-provider-id"
@@ -82,30 +143,32 @@
         />
         <small id="provider-id-help">Start with a lowercase letter or digit. Use lowercase letters, digits, hyphens, or underscores.</small>
       </div>
-      <label class="form-field">
-        Provider type
+      <label v-if="!mode || (mode === 'config' && protocol === ProviderProtocol.LDAP && !restrictedConfig)" class="form-field">
+        {{ mode === 'config' ? 'LDAP profile' : 'Provider type' }}
         <select v-model="providerType">
           <option v-for="(label, profile) in ldapProfileLabels" :key="profile" :value="profile">{{ label }}</option>
-          <option :value="ProviderProtocol.OIDC">OIDC</option>
-          <option :value="ProviderProtocol.SAML">SAML</option>
+          <option v-if="!mode" :value="ProviderProtocol.OIDC">OIDC</option>
+          <option v-if="!mode" :value="ProviderProtocol.SAML">SAML</option>
         </select>
       </label>
 
-      <template v-if="protocol === ProviderProtocol.LDAP">
-        <div class="field-pair">
+      <template v-if="mode !== 'settings' && protocol === ProviderProtocol.LDAP">
+        <template v-if="!restrictedConfig">
+          <div class="field-pair">
+            <label class="form-field">
+              Host
+              <input v-model.trim="ldap.host" maxlength="253" required />
+            </label>
+            <label class="form-field">
+              Port
+              <input v-model.number="ldap.port" type="number" min="1" max="65535" required />
+            </label>
+          </div>
           <label class="form-field">
-            Host
-            <input v-model.trim="ldap.host" maxlength="253" required />
+            Base DN
+            <input v-model.trim="ldap.base_dn" maxlength="512" required />
           </label>
-          <label class="form-field">
-            Port
-            <input v-model.number="ldap.port" type="number" min="1" max="65535" required />
-          </label>
-        </div>
-        <label class="form-field">
-          Base DN
-          <input v-model.trim="ldap.base_dn" maxlength="512" required />
-        </label>
+        </template>
         <label class="form-field">
           Bind DN
           <input v-model.trim="ldap.bind_dn" maxlength="512" required />
@@ -124,10 +187,18 @@
             <input v-model.number="ldap.timeout" type="number" min="1" max="15" required />
           </label>
         </div>
-        <LDAPCACertificateInput v-model="caFile" />
+        <label v-if="mode === 'config' && ldap.ca_certificate_pem" class="enabled-field">
+          <input v-model="useSystemTrust" type="checkbox" />
+          Use system trust store
+        </label>
+        <LDAPCACertificateInput
+          v-if="!useSystemTrust"
+          v-model="caFile"
+          :has-current-certificate="Boolean(ldap.ca_certificate_pem)"
+        />
       </template>
 
-      <template v-else-if="protocol === ProviderProtocol.OIDC">
+      <template v-else-if="mode !== 'settings' && protocol === ProviderProtocol.OIDC">
         <label class="form-field">
           Issuer URL
           <input v-model.trim="oidc.issuer" type="url" maxlength="512" required />
@@ -138,7 +209,7 @@
         </label>
       </template>
 
-      <template v-else>
+      <template v-else-if="mode !== 'settings'">
         <label class="form-field">
           Entity ID
           <input v-model.trim="saml.entity_id" maxlength="1024" required />
@@ -153,7 +224,7 @@
         </label>
       </template>
 
-      <label class="form-field">
+      <label v-if="mode !== 'config'" class="form-field">
         {{ secretLabels[protocol] }}
         <input
           :key="protocol"
@@ -161,16 +232,17 @@
           type="password"
           autocomplete="new-password"
           maxlength="4096"
-          :required="protocol !== ProviderProtocol.SAML"
+          :required="!mode && protocol !== ProviderProtocol.SAML"
         />
+        <small v-if="mode === 'settings'">Leave blank to keep the current secret.</small>
       </label>
-      <label class="enabled-field">
+      <label v-if="mode !== 'config'" class="enabled-field">
         <input v-model="enabled" type="checkbox" />
         Enabled
       </label>
     </fieldset>
     <p v-if="error" class="form-error" role="alert">{{ error }}</p>
-    <button type="submit" :disabled="busy">{{ busy ? 'Creating…' : 'Create provider' }}</button>
+    <button type="submit" :disabled="busy || !canSave">{{ busy ? 'Saving…' : mode ? 'Save changes' : 'Create provider' }}</button>
     <button class="provider-button" type="button" :disabled="busy" @click="emit('cancel')">Cancel</button>
   </form>
 </template>

@@ -8,7 +8,6 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
-    JsonValue,
     SecretStr,
     StringConstraints,
     model_validator,
@@ -19,6 +18,7 @@ from app.containers.enums import LDAPLoginAttribute, LDAPProfile, ProviderProtoc
 
 type Host = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=253)]
 type DN = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=512)]
+type LDAPTimeout = Annotated[int, Field(ge=1, le=15)]
 ProviderName = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
 ProviderSecret = Annotated[SecretStr, Field(min_length=1, max_length=4096)]
 
@@ -67,7 +67,7 @@ class LDAPConfig(ProviderConfig):
     base_dn: DN
     bind_dn: DN
     login_attribute: LDAPLoginAttribute = Field(default_factory=lambda data: _LDAP_LOGIN_ATTRIBUTES[data["profile"]][0])
-    timeout: int = Field(default=3, ge=1, le=15)
+    timeout: LDAPTimeout = 3
     ca_certificate_pem: CACertificatePEM | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
@@ -97,5 +97,12 @@ class SAMLConfig(ProviderConfig):
 class ProviderUpdate(TypedDict, total=False):
     name: ProviderName
     enabled: bool
-    config: dict[str, JsonValue]
     secret: ProviderSecret | None
+
+
+@with_config(ConfigDict(extra="forbid"))
+class LDAPConfigPatch(TypedDict, total=False):
+    bind_dn: DN
+    login_attribute: LDAPLoginAttribute
+    timeout: LDAPTimeout
+    ca_certificate_pem: CACertificatePEM | None

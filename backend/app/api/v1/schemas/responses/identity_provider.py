@@ -20,6 +20,10 @@ class IdentityProviderListResponse(ListResponse[IdentityProviderResponse]):
     pass
 
 
+class IdentityProviderDetailResponse(IdentityProviderResponse):
+    has_linked_accounts: bool
+
+
 class LoginProviderResponse(BaseResponseSchema):
     id: str
     name: str

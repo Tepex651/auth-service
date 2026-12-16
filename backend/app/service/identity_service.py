@@ -4,9 +4,9 @@ from datetime import UTC, datetime
 from pydantic import SecretStr, ValidationError
 
 from app.constants import USER_EMAIL_MAX_LENGTH, USERNAME_MAX_LENGTH
-from app.containers.enums import LDAPProfile, ProviderProtocol
+from app.containers.enums import ProviderProtocol
 from app.containers.identity import ProviderLoginSource, VerifiedLocal, VerifiedPrincipal
-from app.containers.provider_config import LDAPConfig, OIDCConfig, ProviderUpdate, SAMLConfig
+from app.containers.provider_config import LDAPConfig, LDAPConfigPatch, OIDCConfig, ProviderUpdate, SAMLConfig
 from app.containers.user import CreateUserData
 from app.db.models.identity_provider import IdentityProvider
 from app.db.models.user import User
@@ -30,11 +30,6 @@ _CONFIG_MODELS = {
     ProviderProtocol.LDAP: LDAPConfig,
     ProviderProtocol.OIDC: OIDCConfig,
     ProviderProtocol.SAML: SAMLConfig,
-}
-_IDENTITY_FIELDS = {
-    ProviderProtocol.LDAP: ("host", "port", "base_dn"),
-    ProviderProtocol.OIDC: ("issuer",),
-    ProviderProtocol.SAML: ("entity_id",),
 }
 
 
@@ -80,41 +75,16 @@ class IdentityService:
     ) -> tuple[Sequence[IdentityProvider], int]:
         return await self.provider_repository.list(limit=limit, offset=offset, sort_by="id", sort_order=sort_order)
 
-    async def get_provider(self, provider_id: str) -> IdentityProvider:
+    async def get_provider(self, provider_id: str) -> tuple[IdentityProvider, bool]:
         provider = await self.provider_repository.get_by_id(provider_id)
         if provider is None:
             raise IdentityProviderNotFound()
-        return provider
+        return provider, await self.provider_repository.has_external_identities(provider_id)
 
     async def update_provider(self, provider_id: str, changes: ProviderUpdate) -> IdentityProvider:
         provider = await self.provider_repository.get_by_id(provider_id, for_update=True)
         if provider is None:
             raise IdentityProviderNotFound()
-
-        config = provider.config
-        if "config" in changes:
-            config_model = _CONFIG_MODELS[provider.protocol]
-            patch = changes["config"]
-            merged = {**config, **patch}
-            old_profile = config.get("profile", LDAPProfile.OPENLDAP)
-            profile_changed = (
-                provider.protocol is ProviderProtocol.LDAP and merged.get("profile", old_profile) != old_profile
-            )
-            if profile_changed and "login_attribute" not in patch:
-                merged.pop("login_attribute", None)
-            try:
-                updated = config_model.model_validate(merged)
-            except ValidationError as error:
-                raise InvalidIdentityProviderConfiguration(error.errors(include_input=False)[0]["msg"]) from None
-            config = updated.model_dump(mode="json", exclude_none=True)
-            source_changed = any(
-                config.get(field) != provider.config.get(field, config_model.model_fields[field].default)
-                for field in _IDENTITY_FIELDS[provider.protocol]
-            )
-            if (source_changed or profile_changed) and await self.provider_repository.has_external_identities(
-                provider_id
-            ):
-                raise IdentityProviderInUse("Create a new provider to change the identity source of linked accounts.")
 
         encrypted_secret = provider.encrypted_secret
         if "secret" in changes:
@@ -125,8 +95,40 @@ class IdentityService:
 
         provider.name = changes.get("name", provider.name)
         provider.enabled = changes.get("enabled", provider.enabled)
-        provider.config = config
         provider.encrypted_secret = encrypted_secret
+        return provider
+
+    async def replace_provider_config(
+        self, provider_id: str, config: LDAPConfig | OIDCConfig | SAMLConfig
+    ) -> IdentityProvider:
+        provider = await self.provider_repository.get_by_id(provider_id, for_update=True)
+        if provider is None:
+            raise IdentityProviderNotFound()
+        if config.protocol is not provider.protocol:
+            raise InvalidIdentityProviderConfiguration("The configuration must match the provider's protocol.")
+
+        if await self.provider_repository.has_external_identities(provider_id):
+            raise IdentityProviderInUse(
+                "The full configuration cannot be replaced while this provider has linked accounts."
+            )
+
+        provider.config = config.model_dump(mode="json", exclude_none=True)
+        return provider
+
+    async def patch_ldap_config(self, provider_id: str, changes: LDAPConfigPatch) -> IdentityProvider:
+        provider = await self.provider_repository.get_by_id(provider_id, for_update=True)
+        if provider is None:
+            raise IdentityProviderNotFound()
+        if provider.protocol is not ProviderProtocol.LDAP:
+            raise InvalidIdentityProviderConfiguration(
+                "Partial configuration updates are available for LDAP providers."
+            )
+
+        try:
+            config = LDAPConfig.model_validate(provider.config | changes)
+        except ValidationError as error:
+            raise InvalidIdentityProviderConfiguration(error.errors(include_input=False)[0]["msg"]) from None
+        provider.config = config.model_dump(mode="json", exclude_none=True)
         return provider
 
     async def delete_provider(self, provider_id: str) -> None:

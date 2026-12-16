@@ -10,14 +10,17 @@
         LDAPProfile,
         ldapProfileLabels,
         listIdentityProviders,
+        patchLDAPConfig,
         ProviderProtocol,
+        replaceIdentityProviderConfig,
         updateIdentityProvider,
         type CreateIdentityProvider,
         type IdentityProvider,
+        type LDAPConfigPatch,
+        type UpdateIdentityProvider,
     } from '@/api/identityProviders'
     import AuthLayout from '@/components/AuthLayout.vue'
     import IdentityProviderForm from '@/components/IdentityProviderForm.vue'
-    import LDAPCACertificateInput from '@/components/LDAPCACertificateInput.vue'
 
     const props = defineProps<{ sessionError?: string }>()
     const route = useRoute()
@@ -31,18 +34,18 @@
     const listError = ref('')
     const notice = ref('')
 
-    const panel = ref<'details' | 'create' | null>(null)
+    const panel = ref<'details' | 'create' | 'settings' | 'config' | null>(null)
     const panelTitle = ref<HTMLHeadingElement | null>(null)
     const newProviderButton = ref<HTMLButtonElement | null>(null)
     const deleteButton = ref<HTMLButtonElement | null>(null)
     const cancelDeleteButton = ref<HTMLButtonElement | null>(null)
     const selectedId = ref('')
     const selected = ref<IdentityProvider | null>(null)
+    const hasLinkedAccounts = ref(false)
     const detailLoading = ref(false)
     const panelError = ref('')
     const saving = ref(false)
     const confirmDelete = ref(false)
-    const caFile = ref<File | null>(null)
 
     let listRequest: AbortController | undefined
     let detailRequest: AbortController | undefined
@@ -104,13 +107,12 @@
         }
     }
 
-    function showPanel(mode: 'details' | 'create') {
+    function showPanel(mode: NonNullable<typeof panel.value>) {
         if (!panel.value || !panelTitle.value?.closest('section')?.contains(document.activeElement)) {
             panelTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null
         }
         detailRequest?.abort()
         panelError.value = ''
-        caFile.value = null
         confirmDelete.value = false
         detailLoading.value = false
         panel.value = mode
@@ -121,11 +123,12 @@
         notice.value = ''
         selectedId.value = ''
         selected.value = null
+        hasLinkedAccounts.value = false
         showPanel('create')
     }
 
-    async function showDetails(id: string) {
-        showPanel('details')
+    async function showDetails(id: string, mode: 'details' | 'config' = 'details') {
+        showPanel(mode)
         selectedId.value = id
         selected.value = null
         detailLoading.value = true
@@ -133,7 +136,12 @@
         const { signal } = detailRequest
         try {
             const provider = await withSession(() => getIdentityProvider(id, signal), signal)
-            if (!signal.aborted) selected.value = provider
+            if (signal.aborted) return
+            selected.value = provider
+            hasLinkedAccounts.value = provider.has_linked_accounts
+            if (mode === 'config' && hasLinkedAccounts.value && provider.protocol !== ProviderProtocol.LDAP) {
+                showPanel('details')
+            }
         } catch (error) {
             if (!signal.aborted) panelError.value = (error as Error).message
         } finally {
@@ -175,26 +183,43 @@
         }
     }
 
-    async function saveCACertificate(certificate: File | null) {
+    async function saveProvider(update: (id: string) => Promise<IdentityProvider>) {
         const provider = selected.value
-        if (provider?.protocol !== ProviderProtocol.LDAP || saving.value) return
+        if (!provider || saving.value) return
         saving.value = true
         panelError.value = ''
         notice.value = ''
         try {
-            const pem = certificate === null ? null : await certificate.text()
-            const updated = await withSession(() => updateIdentityProvider(provider.id, {
-                config: { ca_certificate_pem: pem },
-            }))
+            const updated = await withSession(() => update(provider.id))
             if (!mounted) return
             selected.value = updated
-            caFile.value = null
-            notice.value = certificate ? 'CA certificate saved.' : 'This provider now uses the system trust store.'
+            notice.value = `${updated.name} was updated.`
+            showPanel('details')
+            void loadProviders()
         } catch (error) {
-            if (mounted) panelError.value = (error as Error).message
+            if (!mounted) return
+            panelError.value = error instanceof ApiError && error.code === 'identity_provider_in_use'
+                ? 'This provider now has linked accounts. Reopen the configuration to see the fields you can edit.'
+                : (error as Error).message
         } finally {
             saving.value = false
         }
+    }
+
+    function saveSettings(changes: UpdateIdentityProvider) {
+        return saveProvider(id => updateIdentityProvider(id, changes))
+    }
+
+    function saveConfig(config: IdentityProvider['config'], certificate?: File) {
+        return saveProvider(async id => replaceIdentityProviderConfig(
+            id, certificate ? { ...config, ca_certificate_pem: await certificate.text() } : config,
+        ))
+    }
+
+    function saveLDAPChanges(changes: LDAPConfigPatch, certificate?: File) {
+        return saveProvider(async id => patchLDAPConfig(
+            id, certificate ? { ...changes, ca_certificate_pem: await certificate.text() } : changes,
+        ))
     }
 
     function setDeleteConfirmation(open: boolean) {
@@ -318,7 +343,10 @@
         <section v-if="panel" class="provider-card provider-panel" aria-labelledby="provider-panel-title">
           <header class="panel-header">
             <h2 id="provider-panel-title" ref="panelTitle" tabindex="-1">
-              {{ panel === 'create' ? 'New provider' : selected?.name ?? 'Provider details' }}
+              <template v-if="panel === 'create'">New provider</template>
+              <template v-else-if="panel === 'config'">Edit configuration</template>
+              <template v-else-if="panel === 'settings'">Edit provider</template>
+              <template v-else>{{ selected?.name ?? 'Provider details' }}</template>
             </h2>
             <button
               v-if="panel === 'details'"
@@ -334,6 +362,19 @@
             :error="panelError"
             @create="createProvider"
             @cancel="closePanel"
+          />
+          <IdentityProviderForm
+            v-else-if="selected && (panel === 'settings' || panel === 'config')"
+            :key="panel"
+            :mode="panel"
+            :provider="selected"
+            :has-linked-accounts="hasLinkedAccounts"
+            :busy="saving"
+            :error="panelError"
+            @update-settings="saveSettings"
+            @replace-config="saveConfig"
+            @patch-config="saveLDAPChanges"
+            @cancel="showPanel('details')"
           />
           <template v-else>
             <p v-if="detailLoading" role="status">Loading provider details…</p>
@@ -356,23 +397,21 @@
                   <dd>{{ selected.config.ca_certificate_pem ? 'Uploaded CA certificate' : 'System trust store' }}</dd>
                 </template>
               </dl>
-              <form
-                v-if="selected.protocol === ProviderProtocol.LDAP"
-                class="ca-form"
-                @submit.prevent="caFile && saveCACertificate(caFile)"
-              >
-                <LDAPCACertificateInput v-model="caFile" :disabled="saving" />
-                <div class="panel-actions">
-                  <button class="provider-button" type="submit" :disabled="saving || !caFile">Save CA certificate</button>
-                  <button
-                    v-if="selected.config.ca_certificate_pem"
-                    class="provider-button"
-                    type="button"
-                    :disabled="saving"
-                    @click="saveCACertificate(null)"
-                  >Use system trust store</button>
-                </div>
-              </form>
+              <div class="panel-actions">
+                <button class="provider-button" type="button" :disabled="saving" @click="showPanel('settings')">
+                  Edit provider
+                </button>
+                <button
+                  v-if="!hasLinkedAccounts || selected.protocol === ProviderProtocol.LDAP"
+                  class="provider-button"
+                  type="button"
+                  :disabled="saving"
+                  @click="showDetails(selected.id, 'config')"
+                >
+                  Edit configuration
+                </button>
+                <p v-else>Configuration is locked while this provider has linked accounts.</p>
+              </div>
               <div v-if="confirmDelete" class="delete-confirmation" role="group" aria-label="Confirm deletion">
                 <p>Delete <strong>{{ selected.name }}</strong>?</p>
                 <div class="panel-actions">
@@ -561,11 +600,6 @@
   margin: 0 0 0.55rem;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-}
-
-.ca-form {
-  display: grid;
-  gap: 0.5rem;
 }
 
 .provider-button,

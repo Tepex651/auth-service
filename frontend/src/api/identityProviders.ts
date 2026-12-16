@@ -53,6 +53,8 @@ type OIDCProvider = ProviderMetadata & { protocol: ProviderProtocol.OIDC; config
 type SAMLProvider = ProviderMetadata & { protocol: ProviderProtocol.SAML; config: SAMLConfig }
 
 export type IdentityProvider = LDAPProvider | OIDCProvider | SAMLProvider
+type IdentityProviderDetail = IdentityProvider & { has_linked_accounts: boolean }
+export type LDAPConfigPatch = Partial<Pick<LDAPConfig, 'bind_dn' | 'login_attribute' | 'timeout' | 'ca_certificate_pem'>>
 export type CreateIdentityProvider =
     | ((LDAPProvider | OIDCProvider) & { secret: string })
     | (SAMLProvider & { secret?: string })
@@ -60,7 +62,6 @@ export type CreateIdentityProvider =
 export interface UpdateIdentityProvider {
     name?: string
     enabled?: boolean
-    config?: Partial<IdentityProvider['config']>
     secret?: string | null
 }
 
@@ -70,7 +71,7 @@ export function listIdentityProviders(offset: number, limit: number, signal?: Ab
 }
 
 export function getIdentityProvider(id: string, signal?: AbortSignal) {
-    return request<IdentityProvider>(`${PROVIDERS}/${encodeURIComponent(id)}`, { signal })
+    return request<IdentityProviderDetail>(`${PROVIDERS}/${encodeURIComponent(id)}`, { signal })
 }
 
 export function createIdentityProvider(provider: CreateIdentityProvider) {
@@ -82,6 +83,20 @@ export function createIdentityProvider(provider: CreateIdentityProvider) {
 
 export function updateIdentityProvider(id: string, changes: UpdateIdentityProvider) {
     return mutate<IdentityProvider>(`${PROVIDERS}/${encodeURIComponent(id)}`, 'PATCH', {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(changes),
+    })
+}
+
+export function replaceIdentityProviderConfig(id: string, config: IdentityProvider['config']) {
+    return mutate<IdentityProvider>(`${PROVIDERS}/${encodeURIComponent(id)}/config`, 'PUT', {
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(config),
+    })
+}
+
+export function patchLDAPConfig(id: string, changes: LDAPConfigPatch) {
+    return mutate<IdentityProvider>(`${PROVIDERS}/${encodeURIComponent(id)}/config`, 'PATCH', {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(changes),
     })

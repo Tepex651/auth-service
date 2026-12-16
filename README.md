@@ -154,7 +154,9 @@ In **Identity providers**, select **LDAP — OpenLDAP** or **LDAP — Active Dir
 Both profiles use `mail` when creating the local account on first sign-in. The provider's profile can be changed only when it has no linked accounts.
 
 In **Identity providers**, upload an optional PEM CA certificate when creating or viewing an LDAP provider. IAM uses the uploaded CA for that provider's LDAPS connection. An empty CA setting uses the backend container's system trust store. Both modes verify the LDAP server certificate and hostname.
-In provider details, select **Use system trust store** to remove an uploaded CA. The API equivalent is `PATCH /api/v1/identity-providers/{id}` with `{"config":{"ca_certificate_pem":null}}`.
+Select **Edit configuration** to change a provider's settings. For providers without linked accounts, the form sends the complete configuration to `PUT /api/v1/identity-providers/{id}/config`. For LDAP providers with linked accounts, the form sends only changes to `bind_dn`, `login_attribute`, `timeout`, and `ca_certificate_pem` to `PATCH /api/v1/identity-providers/{id}/config`. Select **Use system trust store** to remove an uploaded CA by sending `"ca_certificate_pem": null`.
+
+Use `PATCH /api/v1/identity-providers/{id}` to update `name`, `enabled`, or `secret` independently of the configuration.
 
 ## Tests
 

@@ -84,7 +84,7 @@ function getCsrfToken() {
 
 export async function mutate<T>(
     path: string,
-    method: 'POST' | 'PATCH' | 'DELETE',
+    method: 'POST' | 'PUT' | 'PATCH' | 'DELETE',
     options: RequestInit = {},
 ): Promise<T> {
     function send(token: string) {

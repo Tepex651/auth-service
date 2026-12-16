@@ -55,11 +55,15 @@ async def admin(api_client, account_factory, access_token_factory):
 
 
 @pytest.mark.parametrize(
-    "protocol,config,with_secret",
-    [("ldap", LDAP_CONFIG, True), ("oidc", OIDC_CONFIG, True), ("saml", SAML_CONFIG, False)],
+    "protocol,config,config_changes,with_secret",
+    [
+        ("ldap", LDAP_CONFIG, {"timeout": 5}, True),
+        ("oidc", OIDC_CONFIG, {"client_id": "new-client"}, True),
+        ("saml", SAML_CONFIG, {"sso_url": "https://id.example.com/updated-sso"}, False),
+    ],
 )
 async def test_admin_provider_lifecycle(
-    admin, api_client, session_factory, test_settings, protocol, config, with_secret
+    admin, api_client, session_factory, test_settings, protocol, config, config_changes, with_secret
 ):
     provider_id = f"it-{uuid4().hex}"
     path = f"{PROVIDERS}/{provider_id}"
@@ -76,16 +80,22 @@ async def test_admin_provider_lifecycle(
     assert response["protocol"] == protocol
     assert response["enabled"] is False
     assert config.items() <= response["config"].items()
-    assert (await api_client.get(path)).json() == response
+    assert (await api_client.get(path)).json() == response | {"has_linked_accounts": False}
 
     listed = await api_client.get(PROVIDERS)
     assert listed.json()["count"] == before.json()["count"] + 1
     assert response in listed.json()["data"]
 
+    replacement = config | config_changes
+    replaced = await api_client.put(f"{path}/config", json=replacement)
+    assert replaced.status_code == 200, replaced.text
+    assert replacement.items() <= replaced.json()["config"].items()
+
     async with session_factory() as session:
         provider = await session.get(IdentityProvider, provider_id)
         assert provider is not None
         assert provider.protocol is ProviderProtocol(protocol)
+        assert provider.config == replaced.json()["config"]
         if secret is None:
             assert provider.encrypted_secret is None
         else:
@@ -123,7 +133,11 @@ async def test_admin_cannot_delete_provider_with_external_identity(admin, api_cl
     deleted = await api_client.delete(path)
     assert deleted.status_code == 409, deleted.text
     assert deleted.json()["error"] == "identity_provider_in_use"
-    assert (await api_client.get(path)).status_code == 200
+    details = await api_client.get(path)
+    assert details.status_code == 200, details.text
+    assert details.json()["has_linked_accounts"] is True
+    assert (await api_client.put(f"{path}/config", json=OIDC_CONFIG)).status_code == 409
+    assert (await api_client.patch(f"{path}/config", json={"timeout": 5})).status_code == 422
     async with session_factory() as session:
         link = await session.get(ExternalIdentity, (provider_id, subject_id))
         assert link is not None
@@ -133,6 +147,7 @@ async def test_admin_cannot_delete_provider_with_external_identity(admin, api_cl
 async def test_admin_updates_ldap_provider_and_can_reset_custom_ca(admin, api_client, session_factory, test_settings):
     provider_id = f"it-ldap-{uuid4().hex}"
     path = f"{PROVIDERS}/{provider_id}"
+    config_path = f"{path}/config"
     ca = certificate_pem()
     created = await api_client.post(
         PROVIDERS,
@@ -157,28 +172,47 @@ async def test_admin_updates_ldap_provider_and_can_reset_custom_ca(admin, api_cl
         json={
             "name": "Updated directory",
             "enabled": False,
-            "config": {"ca_certificate_pem": rotated_ca, "timeout": 5},
             "secret": rotated_secret,
         },
     )
     assert updated.status_code == 200, updated.text
+    assert updated.json()["config"] == created.json()["config"]
+    assert (await api_client.patch(path, json={"config": LDAP_CONFIG})).status_code == 422
+
+    changes = {
+        "bind_dn": "cn=other-reader,dc=example,dc=com",
+        "login_attribute": "uid",
+        "timeout": 5,
+        "ca_certificate_pem": rotated_ca,
+    }
+    updated = await api_client.patch(config_path, json=changes)
+    assert updated.status_code == 200, updated.text
     response = updated.json()
     assert response["name"] == "Updated directory"
     assert response["enabled"] is False
-    assert response["config"]["ca_certificate_pem"] == rotated_ca
-    assert response["config"]["timeout"] == 5
-    assert LDAP_CONFIG.items() <= response["config"].items()
+    assert response["config"] == created.json()["config"] | changes
     assert "secret" not in response and "encrypted_secret" not in response
 
-    wrong_ca = await api_client.patch(path, json={"config": {"ca_certificate_pem": certificate_pem(ca=False)}})
+    wrong_ca = await api_client.patch(config_path, json={"ca_certificate_pem": certificate_pem(ca=False)})
     assert wrong_ca.status_code == 422, wrong_ca.text
-    changed_source = await api_client.patch(path, json={"config": {"host": "other.example.com"}})
-    assert changed_source.status_code == 409, changed_source.text
-    assert (await api_client.get(path)).json() == response
+    wrong_attribute = await api_client.patch(config_path, json={"login_attribute": "userPrincipalName"})
+    assert wrong_attribute.status_code == 422, wrong_attribute.text
+    for field, value in {"host": "new.example.com", "port": 1636, "base_dn": "dc=other", "profile": "openldap"}.items():
+        forbidden = await api_client.patch(config_path, json={field: value})
+        assert forbidden.status_code == 422, forbidden.text
+    incomplete = await api_client.put(config_path, json={"timeout": 7})
+    assert incomplete.status_code == 422, incomplete.text
+    wrong_protocol = await api_client.put(config_path, json=OIDC_CONFIG)
+    assert wrong_protocol.status_code == 422, wrong_protocol.text
+    blocked = await api_client.put(config_path, json=response["config"])
+    assert blocked.status_code == 409, blocked.text
+    assert (await api_client.get(path)).json() == response | {"has_linked_accounts": True}
 
-    cleared = await api_client.patch(path, json={"config": {"ca_certificate_pem": None}})
+    cleared = await api_client.patch(config_path, json={"ca_certificate_pem": None})
     assert cleared.status_code == 200, cleared.text
     assert "ca_certificate_pem" not in cleared.json()["config"]
+    assert cleared.json()["config"]["timeout"] == 5
+    assert cleared.json()["config"]["bind_dn"] == changes["bind_dn"]
     async with session_factory() as session:
         provider = await session.get(IdentityProvider, provider_id)
         link = await session.get(ExternalIdentity, (provider_id, subject_id))
@@ -191,6 +225,7 @@ async def test_ldap_profiles_with_legacy_config_and_linked_accounts(
 ):
     provider_id = f"it-ldap-{uuid4().hex}"
     path = f"{PROVIDERS}/{provider_id}"
+    config_path = f"{path}/config"
     created = await api_client.post(
         PROVIDERS,
         json={
@@ -209,10 +244,11 @@ async def test_ldap_profiles_with_legacy_config_and_linked_accounts(
         provider.config = {key: value for key, value in provider.config.items() if key != "profile"}
 
     assert (await api_client.get(path)).json()["config"]["profile"] == "openldap"
-    switched = await api_client.patch(path, json={"config": {"profile": "active_directory"}})
+    ad_config = LDAP_CONFIG | {"profile": "active_directory"}
+    switched = await api_client.put(config_path, json=ad_config)
     assert switched.status_code == 200, switched.text
     assert switched.json()["config"]["login_attribute"] == "userPrincipalName"
-    invalid = await api_client.patch(path, json={"config": {"login_attribute": "uid"}})
+    invalid = await api_client.put(config_path, json=ad_config | {"login_attribute": "uid"})
     assert invalid.status_code == 422, invalid.text
     providers = await api_client.get("/api/v1/auth/login-providers")
     assert providers.status_code == 200, providers.text
@@ -234,10 +270,10 @@ async def test_ldap_profiles_with_legacy_config_and_linked_accounts(
     api_client.cookies.clear()
     api_client.cookies.set("access_token", access_token_factory(admin, is_admin=True))
 
-    blocked = await api_client.patch(path, json={"config": {"profile": "openldap"}})
+    blocked = await api_client.put(config_path, json=LDAP_CONFIG | {"profile": "openldap"})
     assert blocked.status_code == 409, blocked.text
     assert blocked.json()["error"] == "identity_provider_in_use"
-    updated = await api_client.patch(path, json={"config": {"login_attribute": "sAMAccountName"}})
+    updated = await api_client.patch(config_path, json={"login_attribute": "sAMAccountName"})
     assert updated.status_code == 200, updated.text
     assert updated.json()["config"]["profile"] == "active_directory"
 
@@ -245,7 +281,8 @@ async def test_ldap_profiles_with_legacy_config_and_linked_accounts(
         assert await session.get(ExternalIdentity, (provider_id, subject)) is not None
         await session.execute(delete(ExternalIdentity).where(ExternalIdentity.provider_id == provider_id))
 
-    switched_back = await api_client.patch(path, json={"config": {"profile": "openldap"}})
+    assert (await api_client.get(path)).json()["has_linked_accounts"] is False
+    switched_back = await api_client.put(config_path, json=LDAP_CONFIG | {"profile": "openldap"})
     assert switched_back.status_code == 200, switched_back.text
     assert switched_back.json()["config"]["profile"] == "openldap"
     assert switched_back.json()["config"]["login_attribute"] == "mail"
@@ -277,6 +314,14 @@ async def test_provider_api_requires_current_admin(api_client, account_factory, 
     user = await account_factory()
     api_client.cookies.set("access_token", access_token_factory(user, is_admin=True))
     path = f"{PROVIDERS}/test-provider"
-    for method, url in (("GET", PROVIDERS), ("POST", PROVIDERS), ("GET", path), ("PATCH", path), ("DELETE", path)):
+    for method, url in (
+        ("GET", PROVIDERS),
+        ("POST", PROVIDERS),
+        ("GET", path),
+        ("PATCH", path),
+        ("PUT", f"{path}/config"),
+        ("PATCH", f"{path}/config"),
+        ("DELETE", path),
+    ):
         response = await api_client.request(method, url)
         assert response.status_code == 403, response.text
