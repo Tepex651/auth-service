@@ -17,6 +17,12 @@ interface MessageResponse {
 
 type LoginResponse = (MessageResponse & { challenge_token?: never }) | { challenge_token: string }
 
+export interface LoginProvider {
+    id: string
+    name: string
+    login_attribute: 'mail' | 'uid'
+}
+
 interface ErrorDetail {
     message: string
 }
@@ -110,8 +116,14 @@ function withSessionLock<T>(callback: () => Promise<T>): Promise<T> {
     return locks ? locks.request('auth-service:session', callback) : callback()
 }
 
-export function login(identifier: string, password: string) {
-    return postJson<LoginResponse>(`${AUTH}/login`, { login: identifier, password })
+export function getLoginProviders(signal?: AbortSignal) {
+    return request<LoginProvider[]>(`${AUTH}/login-providers`, { signal })
+}
+
+export function login(identifier: string, password: string, providerId?: string) {
+    const body: Record<string, string> = { login: identifier, password }
+    if (providerId) body.provider_id = providerId
+    return postJson<LoginResponse>(`${AUTH}/login`, body)
 }
 
 export function verifyMfa(challengeToken: string, code: string) {

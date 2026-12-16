@@ -1,14 +1,18 @@
 <script setup lang="ts">
-    import { nextTick, onMounted, ref } from 'vue'
+    import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
     import { useRoute, useRouter } from 'vue-router'
-    import { login, verifyMfa, type ApiError } from '@/api/auth'
+    import { getLoginProviders, login, verifyMfa, type ApiError, type LoginProvider } from '@/api/auth'
     import AuthLayout from '@/components/AuthLayout.vue'
     import AuthFeedback from '@/components/AuthFeedback.vue'
 
     const router = useRouter()
     const route = useRoute()
-    const email = ref('')
+    const identifier = ref('')
     const password = ref('')
+    const providers = ref<LoginProvider[]>([])
+    const providerId = ref('')
+    const providersRequest = new AbortController()
+    const useUsername = computed(() => providers.value.find(item => item.id === providerId.value)?.login_attribute === 'uid')
     const challengeToken = ref(route.redirectedFrom?.meta.refreshChallenge ?? null)
     const code = ref('')
     const codeInput = ref<HTMLInputElement | null>(null)
@@ -16,7 +20,21 @@
     const isLoading = ref(false)
     const errorMessage = ref('')
 
-    onMounted(() => codeInput.value?.focus())
+    onMounted(async () => {
+        codeInput.value?.focus()
+        try {
+            providers.value = await getLoginProviders(providersRequest.signal)
+        } catch {
+            // Local sign-in is available even when provider discovery fails.
+        }
+    })
+    onUnmounted(() => providersRequest.abort())
+
+    function changeProvider() {
+        identifier.value = ''
+        password.value = ''
+        errorMessage.value = ''
+    }
 
     async function handleSubmit() {
         if (isLoading.value) return
@@ -28,7 +46,7 @@
             if (challengeToken.value) {
                 await verifyMfa(challengeToken.value, code.value)
             } else {
-                const result = await login(email.value, password.value)
+                const result = await login(identifier.value, password.value, providerId.value || undefined)
                 password.value = ''
 
                 if (result?.challenge_token) {
@@ -102,13 +120,22 @@
         />
       </div>
       <template v-else>
+        <div v-if="providers.length" class="form-field">
+          <label for="login-provider">Sign in with</label>
+          <select id="login-provider" v-model="providerId" :disabled="isLoading" @change="changeProvider">
+            <option value="">Local account</option>
+            <option v-for="provider in providers" :key="provider.id" :value="provider.id">
+              {{ provider.name }} (LDAP)
+            </option>
+          </select>
+        </div>
         <div class="form-field">
-          <label for="email">Email</label>
+          <label for="email">{{ useUsername ? 'Username' : 'Email' }}</label>
           <input
             id="email"
-            v-model="email"
-            type="email"
-            autocomplete="email"
+            v-model.trim="identifier"
+            :type="useUsername ? 'text' : 'email'"
+            :autocomplete="useUsername ? 'username' : 'email'"
             required
           />
         </div>
@@ -137,7 +164,7 @@
     </form>
 
     <footer v-if="!challengeToken" class="auth-footer">
-      <RouterLink to="/reset-password">Forgot password?</RouterLink>
+      <RouterLink v-if="!providerId" to="/reset-password">Forgot password?</RouterLink>
       <RouterLink to="/register">Create account</RouterLink>
     </footer>
   </AuthLayout>
