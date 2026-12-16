@@ -1,6 +1,17 @@
 from typing import Annotated, Literal, Self
 
-from pydantic import AfterValidator, ConfigDict, EmailStr, Field, SecretStr, StringConstraints, model_validator
+from pydantic import (
+    AfterValidator,
+    ConfigDict,
+    EmailStr,
+    Field,
+    SecretStr,
+    StringConstraints,
+    TypeAdapter,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
 
 from app.api.v1.schemas.base import BaseRequestSchema
 from app.api.v1.schemas.requests.identity_provider import ProviderID
@@ -9,6 +20,7 @@ from app.security.password_policy import validate_new_password
 from app.security.stateful_token import SELECTOR_VALIDATOR_PATTERN
 
 NewPassword = Annotated[SecretStr, AfterValidator(validate_new_password)]
+_email_adapter = TypeAdapter(EmailStr)
 
 
 class CreateUserRequest(BaseRequestSchema):
@@ -18,21 +30,19 @@ class CreateUserRequest(BaseRequestSchema):
     mfa_enabled: bool = False
 
 
-class LoginUserRequest(BaseRequestSchema):
-    email: EmailStr
-    password: SecretStr
-    provider_id: None = None
-
-
-class LDAPLoginRequest(BaseRequestSchema):
+class LoginRequest(BaseRequestSchema):
     model_config = ConfigDict(extra="forbid")
 
-    provider_id: ProviderID
+    provider_id: ProviderID | None = None
     login: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=255)]
     password: SecretStr = Field(max_length=4096)
 
-
-LoginRequest = LoginUserRequest | LDAPLoginRequest
+    @field_validator("login")
+    @classmethod
+    def normalize_local_email(cls, login: str, info: ValidationInfo) -> str:
+        if info.data.get("provider_id") is None:
+            return _email_adapter.validate_python(login)
+        return login
 
 
 class ChangeUserPasswordRequest(BaseRequestSchema):

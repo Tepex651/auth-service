@@ -10,7 +10,7 @@ ME = "/api/v1/users/me"
 
 
 async def login(client: AsyncClient, account: dict[str, str]) -> Response:
-    return await client.post(f"{AUTH}/login", json={"email": account["email"], "password": account["password"]})
+    return await client.post(f"{AUTH}/login", json={"login": account["email"], "password": account["password"]})
 
 
 def assert_session(response: Response) -> None:

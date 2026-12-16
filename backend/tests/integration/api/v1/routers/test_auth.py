@@ -28,7 +28,7 @@ REGISTER_URL = "/api/v1/auth/register"
 
 
 def credentials(payload):
-    return {"email": payload["email"], "password": payload["password"]}
+    return {"login": payload["email"], "password": payload["password"]}
 
 
 async def test_framework_errors_use_the_api_error_contract(api_client):
@@ -60,7 +60,13 @@ async def test_registration_confirmation_login_and_profile(api_client, mailbox, 
     token = email_token(registration_payload["email"], "Verify your email address")
     confirmed = await api_client.get("/api/v1/auth/confirm-email", params={"token": token})
     assert confirmed.status_code == 201
-    login = await api_client.post("/api/v1/auth/login", json=credentials(registration_payload))
+    body = credentials(registration_payload)
+    legacy = {"email": body["login"], "password": body["password"]}
+    assert (await api_client.post("/api/v1/auth/login", json=legacy)).status_code == 422
+    invalid = await api_client.post("/api/v1/auth/login", json={**body, "login": "directory-user"})
+    assert invalid.status_code == 422
+    local_part, domain = body["login"].rsplit("@", 1)
+    login = await api_client.post("/api/v1/auth/login", json={**body, "login": f" {local_part}@{domain.upper()} "})
     assert login.status_code == 200
     assert login.cookies.get("access_token")
     assert login.cookies.get("refresh_token")
@@ -259,7 +265,7 @@ async def test_new_password_policy(
         assert (await api_client.get("/api/v1/auth/confirm-email", params={"token": token})).status_code == 201
 
     api_client.cookies.clear()
-    login = await api_client.post("/api/v1/auth/login", json={"email": email, "password": password})
+    login = await api_client.post("/api/v1/auth/login", json={"login": email, "password": password})
     assert login.status_code == 200, login.text
 
 
@@ -271,7 +277,7 @@ async def test_legacy_password_can_log_in_and_be_changed(
     hasher = SecureHasher(test_settings.app.bcrypt_cost)
     await account_state(account, hashed_password=hasher.hash(old_password))
 
-    login = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": old_password})
+    login = await api_client.post("/api/v1/auth/login", json={"login": account.email, "password": old_password})
     assert login.status_code == 200, login.text
 
     changed = await api_client.post(
@@ -328,9 +334,9 @@ async def test_login_creates_working_session(api_client, account_factory, login_
 
 async def test_login_unknown_email_and_wrong_password_have_same_public_error(api_client, account_factory):
     account = await account_factory()
-    wrong = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": "wrong-password"})
+    wrong = await api_client.post("/api/v1/auth/login", json={"login": account.email, "password": "wrong-password"})
     unknown = await api_client.post(
-        "/api/v1/auth/login", json={"email": "unknown@example.com", "password": "wrong-password"}
+        "/api/v1/auth/login", json={"login": "unknown@example.com", "password": "wrong-password"}
     )
     assert wrong.status_code == unknown.status_code == 401
     assert wrong.json() == unknown.json()
@@ -379,7 +385,7 @@ async def test_bcrypt_queue_leaves_database_connections_for_other_routes(
     monkeypatch.setattr(SecureHasher, "verify", hold_bcrypt_worker)
     monkeypatch.setattr(AsyncSession, "rollback", hold_rollback)
     if path.endswith("/login"):
-        body = {"email": account.email, "password": "wrong-password"}
+        body = {"login": account.email, "password": "wrong-password"}
     else:
         body = {"old_password": "wrong-password", "new_password": "changed-password"}
     attempts = [create_task(api_client.post(path, json=body)) for _ in range(request_count)]
@@ -418,7 +424,7 @@ async def test_bcrypt_queue_leaves_database_connections_for_other_routes(
 async def test_login_rejects_unavailable_account(api_client, account_factory, state):
     account = await account_factory(active=state != "disabled", email_confirmed=state != "unverified")
     response = await api_client.post(
-        "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+        "/api/v1/auth/login", json={"login": account.email, "password": DEFAULT_TEST_PASSWORD}
     )
     assert response.status_code == 403
     assert not response.headers.get_list("set-cookie")
@@ -650,10 +656,10 @@ async def test_password_reset_changes_credentials_and_revokes_old_session(
     assert (await api_client.post("/api/v1/auth/refresh")).status_code == 401
     api_client.cookies.clear()
     assert (
-        await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD})
+        await api_client.post("/api/v1/auth/login", json={"login": account.email, "password": DEFAULT_TEST_PASSWORD})
     ).status_code == 401
     accepted = await api_client.post(
-        "/api/v1/auth/login", json={"email": account.email, "password": body["new_password"]}
+        "/api/v1/auth/login", json={"login": account.email, "password": body["new_password"]}
     )
     assert accepted.status_code == 200
     assert (await api_client.get("/api/v1/users/me")).status_code == 200
@@ -782,7 +788,7 @@ async def test_password_update_consumes_pending_challenges(
     old_reset_token = await request_reset(account)
     other_reset_token = await request_reset(other)
     pending_login = await api_client.post(
-        "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+        "/api/v1/auth/login", json={"login": account.email, "password": DEFAULT_TEST_PASSWORD}
     )
     pending_refresh = await api_client.post("/api/v1/auth/refresh")
     pending_disable = await api_client.post("/api/v1/auth/mfa/disable")
@@ -825,7 +831,7 @@ async def test_reset_rejection_preserves_old_credentials(api_client, account_fac
     response = await api_client.post("/api/v1/auth/reset-password/confirm", json=body)
     assert response.status_code == (422 if case == "mismatch" else 400)
     assert (
-        await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD})
+        await api_client.post("/api/v1/auth/login", json={"login": account.email, "password": DEFAULT_TEST_PASSWORD})
     ).status_code == 200
     if case == "mismatch":
         error = response.json()
@@ -856,7 +862,7 @@ async def test_password_reset_token_cannot_confirm_email(api_client, account_fac
     token = email_token(account.email, "Reset your password")
     assert (await api_client.get("/api/v1/auth/confirm-email", params={"token": token})).status_code == 400
     assert (
-        await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD})
+        await api_client.post("/api/v1/auth/login", json={"login": account.email, "password": DEFAULT_TEST_PASSWORD})
     ).status_code == 403
 
 
@@ -923,7 +929,7 @@ async def test_mfa_setup_requires_correct_code(api_client, account_factory, logi
     assert replay.status_code == 400
     api_client.cookies.clear()
     login = await api_client.post(
-        "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+        "/api/v1/auth/login", json={"login": account.email, "password": DEFAULT_TEST_PASSWORD}
     )
     assert "challenge_token" in login.json()
     assert not login.headers.get_list("set-cookie")
@@ -935,7 +941,7 @@ async def test_mfa_login_completes_with_session(api_client, api_app, mfa_account
     account, secret = mfa_account
     api_client.cookies.clear()
     started = await api_client.post(
-        "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+        "/api/v1/auth/login", json={"login": account.email, "password": DEFAULT_TEST_PASSWORD}
     )
     assert started.status_code == 200
     assert not started.headers.get_list("set-cookie")
@@ -958,7 +964,7 @@ async def test_mfa_login_challenge_completes_only_once(api_client, mfa_account, 
     account, secret = mfa_account
     api_client.cookies.clear()
     started = await api_client.post(
-        "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+        "/api/v1/auth/login", json={"login": account.email, "password": DEFAULT_TEST_PASSWORD}
     )
     assert started.status_code == 200
     body = {"challenge_token": started.json()["challenge_token"], "code": totp_clock.code(secret)}
@@ -1046,7 +1052,7 @@ async def test_mfa_login_challenge_rejects_a_newly_blocked_account(api_client, m
     account, secret = mfa_account
     api_client.cookies.clear()
     started = await api_client.post(
-        "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+        "/api/v1/auth/login", json={"login": account.email, "password": DEFAULT_TEST_PASSWORD}
     )
     assert started.status_code == 200
 
@@ -1080,7 +1086,7 @@ async def test_mfa_refresh_requires_verification_before_issuing_session(api_clie
     assert pending.status_code == 200
 
     login = await api_client.post(
-        "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+        "/api/v1/auth/login", json={"login": account.email, "password": DEFAULT_TEST_PASSWORD}
     )
     assert login.status_code == 200
     other_session = await api_client.post(
@@ -1170,7 +1176,7 @@ async def test_mfa_disable_requires_code_and_allows_password_login(api_client, m
     assert bad.status_code == 400
     api_client.cookies.clear()
     still_protected = await api_client.post(
-        "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+        "/api/v1/auth/login", json={"login": account.email, "password": DEFAULT_TEST_PASSWORD}
     )
     assert "challenge_token" in still_protected.json()
     good = await api_client.post(
@@ -1178,7 +1184,7 @@ async def test_mfa_disable_requires_code_and_allows_password_login(api_client, m
     )
     assert good.status_code == 200
     logged_in = await api_client.post(
-        "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+        "/api/v1/auth/login", json={"login": account.email, "password": DEFAULT_TEST_PASSWORD}
     )
     assert logged_in.cookies.get("access_token")
     assert (await api_client.get("/api/v1/users/me")).status_code == 200

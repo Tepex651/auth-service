@@ -289,7 +289,7 @@ def access_token_factory(test_settings):
 def login_account(api_client):
     async def login(account):
         response = await api_client.post(
-            "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+            "/api/v1/auth/login", json={"login": account.email, "password": DEFAULT_TEST_PASSWORD}
         )
         assert response.status_code == 200, response.text
         assert response.cookies.get("access_token")

@@ -74,7 +74,7 @@ def assert_throttled(response, window):
 @pytest.mark.usefixtures("concurrent_session_factory")
 async def test_login_limits_are_shared_across_backends(rate_limited_backends):
     first, second, other_ip = rate_limited_backends
-    body = {"email": "rate-limit-login@example.com", "password": "wrong-password"}
+    body = {"login": "rate-limit-login@example.com", "password": "wrong-password"}
     responses = await gather(*(client.post(f"{AUTH}/login", json=body) for client in (first, second, first, second)))
     assert sorted(response.status_code for response in responses) == [401, 401, 429, 429]
     for response in responses:
@@ -83,9 +83,12 @@ async def test_login_limits_are_shared_across_backends(rate_limited_backends):
         else:
             assert response.json()["error"] == "invalid_credentials"
 
-    response = await first.post(f"{AUTH}/login", json={**body, "email": "other-login@example.com"})
+    normalized_login = {**body, "login": f" {body['login'].upper()} "}
+    assert_throttled(await first.post(f"{AUTH}/login", json=normalized_login), 300)
+
+    response = await first.post(f"{AUTH}/login", json={**body, "login": "other-login@example.com"})
     assert response.status_code == 401
-    response = await second.post(f"{AUTH}/login", json={**body, "email": "next-login@example.com"})
+    response = await second.post(f"{AUTH}/login", json={**body, "login": "next-login@example.com"})
     assert response.status_code == 401
     assert (await other_ip.post(f"{AUTH}/login", json=body)).status_code == 401
 
@@ -200,7 +203,7 @@ async def test_redis_outage_only_blocks_limited_operations(
     mocker.patch.object(Redis, "eval", side_effect=ConnectionError)
 
     requests = [
-        (f"{AUTH}/login", {"email": account.email, "password": DEFAULT_TEST_PASSWORD}),
+        (f"{AUTH}/login", {"login": account.email, "password": DEFAULT_TEST_PASSWORD}),
         (f"{AUTH}/mfa/verify", {"challenge_token": challenge, "code": "000000"}),
         (f"{AUTH}/refresh", None),
         (f"{AUTH}/reset-password", {"email": account.email}),

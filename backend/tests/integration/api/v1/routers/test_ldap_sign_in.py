@@ -99,7 +99,7 @@ async def test_ldap_sign_in_provisions_once_and_uses_common_mfa(
     assert (await api_client.post("/api/v1/auth/logout")).status_code == 204
 
     local_attempt = await api_client.post(
-        "/api/v1/auth/login", json={"email": email, "password": credentials["password"]}
+        "/api/v1/auth/login", json={"login": email, "password": credentials["password"]}
     )
     assert local_attempt.status_code == 401, local_attempt.text
     reset = await api_client.post("/api/v1/auth/reset-password", json={"email": email})

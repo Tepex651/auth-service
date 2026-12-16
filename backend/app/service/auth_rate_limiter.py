@@ -52,12 +52,13 @@ class AuthRateLimiter:
         self._settings = settings
         self._key = digest(secret.encode(), b"auth-rate-limit:v1", "sha256")
 
-    async def check_login(self, ip: str, email: str) -> None:
+    async def check_login(self, ip: str, login: str, *, provider_id: str | None = None) -> None:
         settings = self._settings
+        identifier = f"{provider_id}:{login}" if provider_id is not None else login
         await self._consume(
             _Budget(
                 "login:ip-email",
-                f"{ip}/{email.casefold()}",
+                f"{ip}/{identifier.casefold()}",
                 settings.login_ip_email_attempts,
                 settings.login_ip_email_window_seconds,
             ),

@@ -96,10 +96,10 @@ async def test_me_rejects_invalid_sessions(
         elif state == "unverified":
             await account_state(account, email_confirmed=True)
         api_client.cookies.clear()
-        rejected = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": new_password})
+        rejected = await api_client.post("/api/v1/auth/login", json={"login": account.email, "password": new_password})
         assert rejected.status_code == 401
         accepted = await api_client.post(
-            "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+            "/api/v1/auth/login", json={"login": account.email, "password": DEFAULT_TEST_PASSWORD}
         )
         assert accepted.status_code == 200
         assert accepted.cookies.get("access_token")
@@ -128,11 +128,11 @@ async def test_password_change_replaces_credentials_and_session(api_client, acco
     assert (await api_client.post("/api/v1/auth/refresh")).status_code == 401
     api_client.cookies.clear()
     denied = await api_client.post(
-        "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+        "/api/v1/auth/login", json={"login": account.email, "password": DEFAULT_TEST_PASSWORD}
     )
     assert denied.status_code == 401
     accepted = await api_client.post(
-        "/api/v1/auth/login", json={"email": account.email, "password": "changed-password"}
+        "/api/v1/auth/login", json={"login": account.email, "password": "changed-password"}
     )
     assert accepted.status_code == 200
     # A user_id supplied in the body must not change another user's password.
@@ -154,7 +154,7 @@ async def test_wrong_password_preserves_credentials_and_session(api_client, acco
     assert api_client.cookies.get("refresh_token") == logged_in.cookies["refresh_token"]
     assert (await api_client.get("/api/v1/users/me")).status_code == 200
     assert (await api_client.post("/api/v1/auth/refresh")).status_code == 200
-    denied = await api_client.post("/api/v1/auth/login", json={"email": account.email, "password": "changed-password"})
+    denied = await api_client.post("/api/v1/auth/login", json={"login": account.email, "password": "changed-password"})
     assert denied.status_code == 401
     await login_account(account)
 

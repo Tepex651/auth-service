@@ -12,7 +12,6 @@ from app.api.v1.schemas.requests.mfa import ConfirmMFASetupRequest
 from app.api.v1.schemas.requests.user import (
     ConfirmResetUserPasswordRequest,
     CreateUserRequest,
-    LDAPLoginRequest,
     LoginRequest,
     ResetUserPasswordRequest,
 )
@@ -61,8 +60,9 @@ def create_auth_router(session_cookies: SessionCookies) -> APIRouter:
         response: Response,
         iam_service: Annotated[IAMService, Depends(get_iam_service)],
     ) -> LoginResponse:
-        identifier = credentials.login if isinstance(credentials, LDAPLoginRequest) else credentials.email
-        result = await iam_service.sign_in(credentials.provider_id, LoginCredentials(identifier, credentials.password))
+        result = await iam_service.sign_in(
+            credentials.provider_id, LoginCredentials(credentials.login, credentials.password)
+        )
 
         if isinstance(result, AuthTokens):
             session_cookies.set(response, result)

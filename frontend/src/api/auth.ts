@@ -110,8 +110,8 @@ function withSessionLock<T>(callback: () => Promise<T>): Promise<T> {
     return locks ? locks.request('auth-service:session', callback) : callback()
 }
 
-export function login(email: string, password: string) {
-    return postJson<LoginResponse>(`${AUTH}/login`, { email, password })
+export function login(identifier: string, password: string) {
+    return postJson<LoginResponse>(`${AUTH}/login`, { login: identifier, password })
 }
 
 export function verifyMfa(challengeToken: string, code: string) {

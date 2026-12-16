@@ -96,7 +96,7 @@ async def test_http_metrics_export_with_real_authentication(api_app, account_fac
     ):
         assert (await client.get("/api/v1/users/me")).status_code == 401
         login = await client.post(
-            "/api/v1/auth/login", json={"email": account.email, "password": DEFAULT_TEST_PASSWORD}
+            "/api/v1/auth/login", json={"login": account.email, "password": DEFAULT_TEST_PASSWORD}
         )
         assert login.status_code == 200
         assert login.cookies.get("access_token")
