@@ -58,151 +58,153 @@ Each test registers its own account and removes its data at teardown.
 
 ## Architecture & Flows
 
-<details>
-<summary>📦 Domain Boundaries Diagram</summary>
+### IAM domain boundaries
 
-### Layers
-- Orchestration: coordinates authentication flows
-- Domain services: encapsulate business rules
-- Infrastructure: external integrations and persistence
+The project is moving toward this IAM architecture.
 
 ```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 12, "rankSpacing": 18, "diagramPadding": 4}}}%%
 flowchart TB
-    subgraph Orchestration
-        AuthService
+    API["API"]
+
+    subgraph ORCH["Orchestration"]
+        IAM["IAMService"]
     end
 
-    subgraph Domain Services
-        UserService
-        TokenService
-        MFAService
-        ChallengeService
+    subgraph DOMAIN["Domain services"]
+        ID["`**IdentityService**
+        UserService`"]
+        AUTHN["`**AuthenticationService**
+        TokenService · MFAService · ChallengeService`"]
+        AUTHZ["`**AuthorizationService**
+        RoleService · PermissionService`"]
     end
 
-    subgraph Infrastructure
-        EmailNotification
-        Repositories
-        Database[(PostgreSQL)]
+    subgraph INFRA["Infrastructure"]
+        ID_REPO["Identity repositories<br/>Users · Providers · External identities"]
+        AUTHN_REPO["Authentication repositories<br/>Tokens · MFA factors · Challenges"]
+        AUTHZ_REPO["Authorization repositories<br/>Roles · Permissions · Role permissions"]
+        CONNECTORS["Provider connectors<br/>LDAP · OIDC · SAML"]
+        LIMITS["AuthRateLimiter"]
+        EMAIL["EmailNotification"]
+        PG[(PostgreSQL)]
+        REDIS[(Redis)]
+        SMTP["SMTP"]
+
+        ID_REPO --> PG
+        AUTHN_REPO --> PG
+        AUTHZ_REPO --> PG
+        LIMITS --> REDIS
+        EMAIL --> SMTP
     end
 
-    AuthService --> UserService
-    AuthService --> TokenService
-    AuthService --> MFAService
-    AuthService --> ChallengeService
-    AuthService --> EmailNotification
+    API -->|Sign-in, registration and recovery| IAM
+    API -.->|Access check| AUTHZ
+    IAM -->|Account operations and provider lookup| ID
+    IAM -->|Credentials, challenges and sessions| AUTHN
+    IAM ~~~ AUTHZ
 
-    UserService --> Repositories
-    TokenService --> Repositories
-    MFAService --> Repositories
-    ChallengeService --> Repositories
-
-    Repositories --> Database
+    ID --> ID_REPO
+    AUTHN --> AUTHN_REPO
+    AUTHN --> CONNECTORS
+    AUTHN --> LIMITS
+    AUTHZ --> AUTHZ_REPO
+    IAM -->|Send email| EMAIL
+    AUTHZ ~~~ EMAIL
 ```
 
-### Responsibilities
-- **AuthService** — orchestrates authentication flows (login, refresh, MFA, reset)
-- **UserService** — user lifecycle and identity state
-- **TokenService** — issuing, rotating, revoking tokens
-- **MFAService** — multi-factor authentication flows
-- **ChallengeService** — multi-step auth continuations
-- **EmailNotification** — outbound notification delivery
-- **Repositories** — persistence abstraction
+### Current flows
 
-</details>
+<details>
+<summary>Sign-in flow</summary>
 
-<details> <summary>🔐 Login Flow</summary>
+Both local and LDAP sign-in use `LoginRequest` with required `login` and `password` fields and an
+optional `provider_id`.
 
-### Actors
-- Client - browser, mobile app or another backend service
-- API - FastAPI HTTP layer
-- AuthService - authentication logic (credentials validation)
-- TokenService - access/refresh token lifecycle
-- UserService - creating user in db
-- MFAService - create mfa challenge token and verify
+| Sign-in method | Example request body |
+| --- | --- |
+| Local account | `{"login":"user@example.com","password":"<password>"}` |
+| LDAP with `uid` | `{"provider_id":"local-openldap","login":"directory-user","password":"<password>"}` |
+| LDAP with `mail` | `{"provider_id":"local-openldap","login":"user@example.com","password":"<password>"}` |
+
+IAM validates and normalizes local `login` values as email addresses. For LDAP, the connector
+uses the selected provider's `login_attribute` to look up the directory entry.
+`GET /api/v1/auth/login-providers` lists enabled LDAP providers with their `id`, `name`, and
+`login_attribute`.
 
 ```mermaid
 sequenceDiagram
     participant Client
-    participant API
-    participant AuthService
-    participant UserService
-    participant TokenService
-    participant MFAService
+    participant API as FastAPI
+    participant IAM as IAMService
+    participant ID as IdentityService
+    participant AuthN as AuthenticationService
+    participant Auth as AuthService
 
-    Client->>API: POST /api/v1/auth/login
-    API->>AuthService: login(email, password)
-
-    AuthService->>UserService: authenticate()
-    UserService-->>AuthService: User | InvalidCredentials | Disabled
-
-    alt invalid credentials
-        AuthService-->>API: 401
-    else disabled
-        AuthService-->>API: 403
-    else success
-        alt MFA required
-            AuthService->>MFAService: start challenge
-            AuthService-->>API: MFA challenge
-            API-->>Client: 200 + challenge_token
-        else no MFA
-            AuthService->>TokenService: issue tokens
-            TokenService-->>AuthService: access + refresh
-            AuthService-->>API: Access and refresh tokens
-            API-->>Client: 200 + HttpOnly cookies
-        end
+    Client->>API: POST /api/v1/auth/login (LoginRequest)
+    Note over API: Validate LoginRequest and apply sign-in rate limits
+    API->>IAM: sign_in(provider_id, credentials)
+    IAM->>ID: resolve_login_source(provider_id)
+    ID-->>IAM: Local or LDAP login source
+    IAM->>AuthN: verify_credentials(source, credentials)
+    Note over AuthN: Verify through UserService or LDAPConnector
+    AuthN-->>IAM: Verified principal
+    IAM->>ID: resolve_user(principal)
+    Note over ID: Resolve or provision the local account
+    ID-->>IAM: Local user
+    IAM->>AuthN: continue_login(user)
+    Note over AuthN: Require an active, confirmed account
+    alt MFA required
+        AuthN-->>IAM: Login challenge
+        IAM-->>API: Login challenge
+        API-->>Client: 200 with challenge_token
+        Client->>API: POST /api/v1/auth/mfa/verify with challenge token and TOTP code
+        API->>Auth: verify_mfa_challenge(code, challenge_token)
+        Note over Auth: Validate the challenge and verify the TOTP code
+        Auth->>AuthN: complete_login_after_mfa(challenge)
+        AuthN-->>Auth: Session tokens
+        Auth-->>API: Session tokens
+        API-->>Client: 200 with HttpOnly session cookies
+    else MFA disabled
+        AuthN-->>IAM: Session tokens
+        IAM-->>API: Session tokens
+        API-->>Client: 200 with HttpOnly session cookies
     end
 ```
 
 </details>
 
-<details> <summary>📝 Registration Flow</summary>
-
-### Actors
-- Client - browser, mobile app or another backend service
-- API - FastAPI HTTP layer
-- AuthService - orchestration layer. Pass control to UserService
-- UserService - create user in DB
-- MFAService - create mfa challenge token and verify
-- EmailNotification - send email message
+<details>
+<summary>Registration and email verification</summary>
 
 ```mermaid
 sequenceDiagram
-    participant C as Client
-    participant API
-    participant AuthService
-    participant UserService
-    participant MFAService
-    participant EmailNotification
+    participant Client
+    participant API as FastAPI
+    participant Auth as AuthService
+    participant Users as UserService
+    participant Challenges as ChallengeService
+    participant Email as EmailNotification
 
-	note over C,API: :─────────────── Step 1: Create user and start email verification ───────────────
-    C->>API: POST /register<br>{username, email, password, role_name}
-    API->>AuthService: register(username, email, password)
-    AuthService->>UserService: create_user(username, email, password_hash)
-    UserService-->>AuthService: User created
+    Client->>API: POST /api/v1/auth/register with username, email, and password
+    API->>Auth: register(username, password, email)
+    Auth->>Users: Create local user
+    Auth->>Challenges: Start email verification challenge
+    Challenges-->>Auth: Verification token
+    Auth->>Email: Send verification link
+    Auth-->>API: User registered
+    API-->>Client: 202 Accepted
 
-    AuthService->>MFAService: start email verification challenge (user_id, email)
-    MFAService->>MFAService: generate challenge_token(user_id, type=email_verification)
-    MFAService->>EmailNotification: send_verification_email(email, token_link)
-    EmailNotification-->>MFAService: sent
-    MFAService-->>AuthService: ok
-
-    AuthService-->>API: 202 Accepted<br>"verification email sent"
-    API-->>C: 202 + "check your email"
-
-    note over C,API: ─────────────── Step 2: Email verification ───────────────
-
-    C->>API: GET /confirm-email?token=...
-    API->>AuthService: confirm_email(token)
-    AuthService->>MFAService: validate challenge_token(token)
-    MFAService-->>AuthService: valid (user_id)
-
-    AuthService->>UserService: mark_email_verified(user_id)<br>→ status = active
-    UserService-->>AuthService: ok
-
-    AuthService-->>API: 200 OK<br>"account activated"
-    API-->>C: 200 + "registration completed<br>you can now log in"
+    Client->>API: GET /api/v1/auth/confirm-email?token=…
+    API->>Auth: confirm_email(token)
+    Auth->>Challenges: Validate email verification challenge
+    Auth->>Users: Confirm email
+    Auth->>Challenges: Consume verification challenge
+    Auth-->>API: Email confirmed
+    API-->>Client: 201 Created
 ```
-</details> 
+
+</details>
 
 ## Authentication API
 

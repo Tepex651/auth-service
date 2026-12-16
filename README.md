@@ -88,7 +88,7 @@ HTTP metrics. Use `app.main:asgi_app` as the Uvicorn entry point to instrument r
 | [`frontend/`](frontend/) | Vue 3, Vue Router, and Vite |
 | [`nginx/`](nginx/) | Proxies the API and frontend on the same origin |
 
-See the [backend notes](backend/README.md) for service internals and the [frontend notes](frontend/README.md) for Vue development commands.
+See [IAM domain boundaries](backend/README.md#iam-domain-boundaries) for the backend architecture and sign-in flow. See the [frontend notes](frontend/README.md) for Vue development commands.
 
 ## Authentication API
 
@@ -98,6 +98,7 @@ All paths below use the `/api/v1` prefix.
 | --- | --- |
 | Register and confirm email | `POST /auth/register`, `GET /auth/confirm-email` |
 | Sign in, refresh, and sign out | `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout` |
+| List sign-in providers | `GET /auth/login-providers` |
 | Set up, verify, or disable TOTP | `POST /auth/mfa/enable`, `POST /auth/mfa/verify`, `POST /auth/mfa/disable` |
 | Request and confirm a password reset | `POST /auth/reset-password`, `POST /auth/reset-password/confirm` |
 | Read the current profile or change its password | `GET /users/me`, `POST /users/me/password` |
@@ -105,6 +106,11 @@ All paths below use the `/api/v1` prefix.
 After sign-up, the web app asks the user to check their email. The link opens `/confirm-email`
 in the web app, which calls `GET /api/v1/auth/confirm-email` with the one-time token. The API returns
 `201` when it confirms the address. Vue Router opens sign-in and displays the outcome.
+
+`POST /api/v1/auth/login` accepts a single `LoginRequest` with `login`, `password`, and an optional
+`provider_id`. For local sign-in, put the account email in `login` and omit `provider_id`.
+For LDAP sign-in, send the provider ID and put the directory email (`mail`) or username (`uid`)
+in `login`, according to the provider's `login_attribute`.
 
 To confirm a password reset, send JSON with `token`, `new_password`, and `confirm_password` to
 `POST /api/v1/auth/reset-password/confirm`. A successful reset returns `200` with a JSON
@@ -123,7 +129,7 @@ The web app and `/api/v1` share an origin through nginx. Clients send credential
 
 | Scenario | API response and browser action |
 | --- | --- |
-| Sign-in or refresh succeeds | `200` with `{"message":"Authentication successful"}` and both session cookies. Sign-in accepts `email` and `password`. |
+| Sign-in or refresh succeeds | `200` with `{"message":"Authentication successful"}` and both session cookies. |
 | Sign-in or refresh requires MFA | `200` with `{"challenge_token":"…"}`. Submit the token and the TOTP `code` to `POST /api/v1/auth/mfa/verify`. Completion sets both cookies and returns the success response. |
 | The profile request has an expired or missing access token | `401` with `error: invalid_session`. The app calls `POST /api/v1/auth/refresh` once, completes MFA if required, and retries the profile request. |
 | Refresh has a missing or unusable refresh token | `401` with `error: invalid_session`. Reusing a refresh token that was already rotated revokes its entire token family. The app redirects to sign-in. Disabled or unverified accounts are rejected with `403`. |
